@@ -1,0 +1,15 @@
+package com.wms.mapper;
+
+import com.baomidou.mybatisplus.core.mapper.BaseMapper;
+import com.wms.entity.Goods;
+import org.apache.ibatis.annotations.Mapper;
+
+/**
+ * 商品 SKU Mapper
+ *
+ * <p>继承 BaseMapper&lt;Goods&gt; 自动获得单表 CRUD。
+ * goods 是业务表，租户隔离由拦截器自动处理。
+ */
+@Mapper
+public interface GoodsMapper extends BaseMapper<Goods> {
+}

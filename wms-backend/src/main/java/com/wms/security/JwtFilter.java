@@ -8,11 +8,16 @@ import jakarta.servlet.http.HttpServletResponse;
 import com.wms.tenant.TenantContext;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
+import java.util.Collections;
+import java.util.List;
 
 /**
  * JWT 认证过滤器
@@ -65,6 +70,19 @@ public class JwtFilter extends OncePerRequestFilter {
                 // @RequestAttribute 或 SecurityContextHolder 取，避免污染 ThreadLocal
                 request.setAttribute("userId", userId);
                 request.setAttribute("roleId", roleId);
+
+                // 【关键】把认证信息写进 SecurityContextHolder，
+                // 否则 Spring Security 的 anyRequest().authenticated() 会把请求判为未认证返回 403。
+                // 这里 token 已通过 jwtUtil 校验，直接构造已认证的 Authentication 对象。
+                String username = claims.get("username", String.class);
+                // 以 userId 为 principal，roleId 为唯一权限标识（后面权限切面用）
+                List<SimpleGrantedAuthority> authorities = Collections.singletonList(
+                        new SimpleGrantedAuthority("ROLE_" + (roleId == null ? "" : roleId)));
+                UsernamePasswordAuthenticationToken authentication =
+                        new UsernamePasswordAuthenticationToken(username, null, authorities);
+                // setDetails 存 userId，方便 Controller 取当前登录人
+                authentication.setDetails(userId);
+                SecurityContextHolder.getContext().setAuthentication(authentication);
             } catch (Exception e) {
                 // Token 非法/过期，记日志但不中断请求（让 Security 的授权规则决定）
                 log.debug("Token 解析失败: {}", e.getMessage());
@@ -76,6 +94,8 @@ public class JwtFilter extends OncePerRequestFilter {
         } finally {
             // 绝对要清空，否则线程池复用会串租户
             TenantContext.clear();
+            // 同样清空 SecurityContext，防止认证信息在 Tomcat 线程池复用间残留
+            SecurityContextHolder.clearContext();
         }
     }
 
