@@ -1,0 +1,95 @@
+server:
+  # D-006 决策：端口保持 8080，不改动
+  port: 8080
+
+spring:
+  application:
+    name: wms-backend
+
+  # ===== 数据源 =====
+  datasource:
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    # allowPublicKeyRetrieval=true 是 MySQL 8+ 的 caching_sha2_password 认证必需，去掉会连不上
+    # serverTimezone=Asia/Shanghai 不加会报时区错误或时间差 8 小时
+    # ${MYSQL_PASSWORD:123456} 写法 = 读环境变量 MYSQL_PASSWORD，没读到就用 123456
+    # 这样开发期不用配环境变量，上线时设环境变量即可覆盖，密码不进代码仓库
+    # 注意：characterEncoding 只能填 Java 字符集名，必须用 UTF-8 而不是 utf8mb4！
+    # utf8mb4 是 MySQL 服务端存储字符集，Java 端认 UTF-8；新版驱动遇到 utf8mb4 会抛 UnsupportedEncodingException
+    url: jdbc:mysql://localhost:3306/wms?useUnicode=true&characterEncoding=UTF-8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true
+    username: ${MYSQL_USERNAME:root}
+    password: ${MYSQL_PASSWORD:123456}
+    hikari:
+      maximum-pool-size: 20
+      minimum-idle: 5
+      connection-timeout: 30000
+
+  # ===== Redis =====
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      database: 0
+      timeout: 10s
+      lettuce:
+        pool:
+          max-active: 20
+          max-idle: 10
+          min-idle: 5
+
+# ===== Mybatis-Plus =====
+mybatis-plus:
+  configuration:
+    # 开发环境打印 SQL，方便对照验证租户隔离条件是否真的拼上了
+    log-impl: org.apache.ibatis.logging.slf4j.Slf4jImpl
+    map-underscore-to-camel-case: true
+  global-config:
+    db-config:
+      # assign_id = 雪花算法生成主键，符合本项目的主键规范
+      id-type: assign_id
+      logic-delete-field: is_deleted
+      logic-delete-value: 1
+      logic-not-delete-value: 0
+  mapper-locations: classpath*:/mapper/**/*.xml
+  type-aliases-package: com.wms.entity
+
+# ===== Knife4j 接口文档（启动后访问 http://localhost:8080/doc.html）=====
+springdoc:
+  swagger-ui:
+    path: /swagger-ui.html
+    tags-sorter: alpha
+    operations-sorter: alpha
+  api-docs:
+    path: /v3/api-docs
+  group-configs:
+    - group: 'default'
+      paths-to-match: '/**'
+      packages-to-scan: com.wms.controller
+
+knife4j:
+  enable: true
+  setting:
+    language: zh_cn
+
+# ===== AI-Agent 大模型（D-015 决策）=====
+# 说明：STEP-11 才会真正用到，此处先占位，避免后面改配置
+# provider 固定 openai-compatible —— 所有 API 中转站都兼容 OpenAI 协议
+# 换中转站/换厂商时，只改 LLM_BASE_URL 和 AGENT_API_KEY 两个环境变量，代码零改动
+agent:
+  llm:
+    provider: openai-compatible
+    base-url: ${LLM_BASE_URL:}
+    api-key: ${AGENT_API_KEY:}
+    primary-model: deepseek-v4-flash    # 日常任务，便宜（缓存命中 0.02元/百万tokens）
+    fallback-model: deepseek-v3.2       # 复杂推理自动降级，保证效果
+    max-tokens: 4000
+    temperature: 0.3                    # 仓储场景要稳定可预期，不放飞 creativity
+    timeout: 30s
+    max-tool-rounds: 5                  # 防死循环，见全局开发文档 §7.5
+
+# ===== 日志 =====
+logging:
+  level:
+    com.wms: debug
+    org.springframework.security: info
+  pattern:
+    console: '%d{yyyy-MM-dd HH:mm:ss.SSS} [%thread] %-5level %logger{36} - %msg%n'
