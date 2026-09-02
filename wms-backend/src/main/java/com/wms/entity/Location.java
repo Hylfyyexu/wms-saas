@@ -39,6 +39,12 @@ public class Location {
     /** 状态: 1启用 0停用 */
     private Integer status;
 
+    /** 拣货坐标 X（栅格列），波次拣货路径规划用（二期 STEP-15） */
+    private Integer coorX;
+
+    /** 拣货坐标 Y（栅格行），波次拣货路径规划用（二期 STEP-15） */
+    private Integer coorY;
+
     @TableLogic
     private Integer isDeleted;
 

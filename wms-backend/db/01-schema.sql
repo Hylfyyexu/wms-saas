@@ -155,6 +155,8 @@ CREATE TABLE `location` (
     `location_code` VARCHAR(64) NOT NULL COMMENT '库位编码，仓库内唯一',
     `type`          TINYINT     NOT NULL DEFAULT 2 COMMENT '类型: 1收货区 2存储区 3拣货区 4发货区',
     `status`        TINYINT     NOT NULL DEFAULT 1 COMMENT '状态: 1启用 0停用',
+    `coor_x`        INT         NOT NULL DEFAULT 0 COMMENT '拣货坐标 X（栅格列），波次拣货路径规划用（二期 STEP-15）',
+    `coor_y`        INT         NOT NULL DEFAULT 0 COMMENT '拣货坐标 Y（栅格行），波次拣货路径规划用（二期 STEP-15）',
     `is_deleted`    TINYINT     NOT NULL DEFAULT 0,
     `create_time`   DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP,
     `update_time`   DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,

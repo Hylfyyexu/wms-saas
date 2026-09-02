@@ -31,4 +31,10 @@ public class LocationSaveReq {
 
     @Schema(description = "状态: 1启用 0停用", example = "1")
     private Integer status;
+
+    @Schema(description = "拣货坐标 X（栅格列），波次拣货路径规划用，默认 0", example = "2")
+    private Integer coorX;
+
+    @Schema(description = "拣货坐标 Y（栅格行），波次拣货路径规划用，默认 0", example = "1")
+    private Integer coorY;
 }

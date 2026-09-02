@@ -44,6 +44,13 @@
             <el-tag effect="plain" size="small">{{ typeLabel(row.type) }}</el-tag>
           </template>
         </el-table-column>
+        <el-table-column label="拣货坐标" width="120">
+          <template #default="{ row }">
+            <span style="font-family: var(--font-mono); color: var(--ink-700)">
+              ({{ row.coorX ?? 0 }}, {{ row.coorY ?? 0 }})
+            </span>
+          </template>
+        </el-table-column>
         <el-table-column label="状态" width="100">
           <template #default="{ row }">
             <span class="pill" :class="statusMeta(STATUS_COMMON, row.status).type === 'success' ? 'pill--success' : 'pill--muted'">
@@ -94,6 +101,15 @@
             <el-option v-for="t in LOCATION_TYPE" :key="t.value" :label="t.label" :value="t.value" />
           </el-select>
         </el-form-item>
+        <el-form-item label="拣货坐标" prop="coor">
+          <div style="display: flex; gap: 10px; align-items: center">
+            <span style="color: var(--ink-400)">X</span>
+            <el-input-number v-model="form.coorX" :min="0" controls-position="right" style="width: 110px" />
+            <span style="color: var(--ink-400)">Y</span>
+            <el-input-number v-model="form.coorY" :min="0" controls-position="right" style="width: 110px" />
+            <span style="font-size: 12px; color: var(--ink-400)">栅格坐标，波次拣货路径规划用</span>
+          </div>
+        </el-form-item>
         <el-form-item label="状态" prop="status">
           <el-radio-group v-model="form.status">
             <el-radio :value="1">启用</el-radio>
@@ -127,7 +143,7 @@ const saving = ref(false)
 const formRef = ref<FormInstance>()
 
 const query = reactive({ pageNum: 1, pageSize: 10, warehouseId: undefined as number | undefined, locationCode: '', type: undefined as number | undefined })
-const form = reactive<LocationSaveReq>({ warehouseId: 0, locationCode: '', type: 1, status: 1 })
+const form = reactive<LocationSaveReq>({ warehouseId: 0, locationCode: '', type: 1, status: 1, coorX: 0, coorY: 0 })
 
 const rules: FormRules = {
   warehouseId: [{ required: true, message: '请选择仓库', trigger: 'change' }],
@@ -168,13 +184,13 @@ function reset() {
 
 function openCreate() {
   isEdit.value = false
-  Object.assign(form, { id: undefined, warehouseId: warehouses.value[0]?.id || 0, locationCode: '', type: 1, status: 1 })
+  Object.assign(form, { id: undefined, warehouseId: warehouses.value[0]?.id || 0, locationCode: '', type: 1, status: 1, coorX: 0, coorY: 0 })
   dialogVisible.value = true
 }
 
 function openEdit(row: Location | any) {
   isEdit.value = true
-  Object.assign(form, { id: row.id, warehouseId: row.warehouseId, locationCode: row.locationCode, type: row.type, status: row.status })
+  Object.assign(form, { id: row.id, warehouseId: row.warehouseId, locationCode: row.locationCode, type: row.type, status: row.status, coorX: row.coorX ?? 0, coorY: row.coorY ?? 0 })
   dialogVisible.value = true
 }
 

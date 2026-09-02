@@ -76,6 +76,12 @@ const router = createRouter({
           meta: { title: '拣货单', icon: 'Suitcase' }
         },
         {
+          path: 'wave-picking',
+          name: 'WavePicking',
+          component: () => import('@/views/order/WavePickingView.vue'),
+          meta: { title: '波次拣货', icon: 'Share' }
+        },
+        {
           path: 'agent',
           name: 'Agent',
           component: () => import('@/views/agent/AgentView.vue'),

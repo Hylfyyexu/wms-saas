@@ -112,6 +112,7 @@ const allMenu: MenuItem[] = [
   { path: '/stocktaking', title: '库存盘点', icon: 'DocumentChecked' },
   { path: '/order', title: '电商订单', icon: 'ShoppingCart' },
   { path: '/picking', title: '拣货单', icon: 'Suitcase' },
+  { path: '/wave-picking', title: '波次拣货', icon: 'Share' },
   { path: '/agent', title: 'AI 智能助手', icon: 'ChatDotRound' },
   { path: '/tenant', title: '租户管理', icon: 'User' },
   { path: '/user', title: '账号管理', icon: 'Avatar' }

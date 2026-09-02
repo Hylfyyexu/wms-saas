@@ -7,6 +7,10 @@ export interface Location {
   locationCode: string
   type: number
   status: number
+  /** 拣货坐标 X（栅格列），波次拣货路径规划用 */
+  coorX?: number
+  /** 拣货坐标 Y（栅格行），波次拣货路径规划用 */
+  coorY?: number
   createTime?: string
 }
 
@@ -16,6 +20,10 @@ export interface LocationSaveReq {
   locationCode: string
   type: number
   status: number
+  /** 拣货坐标 X（栅格列），波次拣货路径规划用，默认 0 */
+  coorX?: number
+  /** 拣货坐标 Y（栅格行），波次拣货路径规划用，默认 0 */
+  coorY?: number
 }
 
 export const locationApi = {

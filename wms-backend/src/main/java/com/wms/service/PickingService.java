@@ -19,10 +19,9 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
 import java.time.LocalDateTime;
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
+import java.util.*;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 /**
  * 拣货单 Service —— F15 拣货 + 自动生成出库单（D-002 链路核心）
@@ -57,6 +56,7 @@ public class PickingService {
     private final InventoryService inventoryService;
     private final StockOutService stockOutService;
     private final WmsOrderService wmsOrderService;
+    private final LocationMapper locationMapper;
 
     // ==================== 1. 生成拣货单 ====================
 
@@ -197,6 +197,120 @@ public class PickingService {
         result.put("header", picking);
         result.put("items", listItems(id));
         return result;
+    }
+
+    // ==================== 5. 波次拣货（二期 STEP-15） ====================
+
+    /**
+     * 创建波次：将同一仓库的多个「待拣货」拣货单聚合成一个波次。
+     * 复用 D-010 预留的 batch_no 字段（不新增波次表），生成同一波次号 WV + yyyyMMdd + 序号。
+     * 返回波次号 + 路径规划（按库位坐标最近邻贪心排序）。
+     */
+    @Transactional
+    public Map<String, Object> createWave(Long warehouseId, List<Long> pickingIds, Long operatorId) {
+        if (pickingIds == null || pickingIds.isEmpty()) {
+            throw new BizException(400, "请至少选择一个拣货单");
+        }
+        Long tenantId = TenantContext.getTenantId();
+        List<Picking> pickings = pickingMapper.selectList(new LambdaQueryWrapper<Picking>()
+                .in(Picking::getId, pickingIds)
+                .eq(Picking::getTenantId, tenantId));
+        if (pickings.size() != pickingIds.size()) {
+            throw new BizException(400, "存在不属于当前租户的拣货单");
+        }
+        for (Picking p : pickings) {
+            if (!Objects.equals(p.getWarehouseId(), warehouseId)) {
+                throw new BizException(400, "波次只能聚合同一仓库的拣货单");
+            }
+            if (p.getStatus() != PickingStatus.WAIT.getCode()) {
+                throw new BizException(400, "只有[待拣货]状态的拣货单才能加入波次：" + p.getPickNo());
+            }
+        }
+
+        String waveNo = BizNoGenerator.generateUnique("WV",
+                no -> pickingMapper.selectCount(new LambdaQueryWrapper<Picking>().eq(Picking::getBatchNo, no)) > 0);
+
+        // 批量写入波次号（限定待拣货状态，防止并发已被开始拣货的单据被误改）
+        Picking upd = new Picking();
+        upd.setBatchNo(waveNo);
+        pickingMapper.update(upd, new LambdaQueryWrapper<Picking>()
+                .in(Picking::getId, pickingIds)
+                .eq(Picking::getTenantId, tenantId)
+                .eq(Picking::getStatus, PickingStatus.WAIT.getCode()));
+
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("waveNo", waveNo);
+        result.put("pickingCount", pickings.size());
+        result.put("path", wavePath(waveNo));
+        return result;
+    }
+
+    /**
+     * 波次路径规划：以仓库入口 (0,0) 为起点，按库位坐标最近邻贪心排序，
+     * 返回建议行走顺序（每个库位附带来该库位的所有拣货明细）。
+     * 读操作，标注 readOnly。
+     */
+    @Transactional(readOnly = true)
+    public List<Map<String, Object>> wavePath(String batchNo) {
+        List<Picking> pickings = pickingMapper.selectList(new LambdaQueryWrapper<Picking>()
+                .eq(Picking::getBatchNo, batchNo)
+                .eq(Picking::getTenantId, TenantContext.getTenantId()));
+        if (pickings.isEmpty()) {
+            throw new BizException(404, "波次不存在或不属于当前租户");
+        }
+
+        List<Long> pickingIds = pickings.stream().map(Picking::getId).collect(Collectors.toList());
+        List<PickingItem> items = pickingItemMapper.selectList(new LambdaQueryWrapper<PickingItem>()
+                .in(PickingItem::getPickingId, pickingIds));
+
+        Map<Long, Picking> pickingMap = pickings.stream()
+                .collect(Collectors.toMap(Picking::getId, Function.identity()));
+        Map<Long, List<PickingItem>> byLoc = items.stream()
+                .collect(Collectors.groupingBy(PickingItem::getLocationId));
+
+        Set<Long> locIds = items.stream().map(PickingItem::getLocationId)
+                .filter(Objects::nonNull).collect(Collectors.toSet());
+        Map<Long, Location> locMap = locationMapper.selectBatchIds(locIds).stream()
+                .collect(Collectors.toMap(Location::getId, Function.identity()));
+
+        List<Location> remaining = new ArrayList<>(locMap.values());
+        List<Map<String, Object>> path = new ArrayList<>();
+        int curX = 0, curY = 0, step = 1;
+        while (!remaining.isEmpty()) {
+            final int fx = curX, fy = curY;
+            Location next = remaining.stream()
+                    .min(Comparator.comparingInt(l -> distance(l.getCoorX(), l.getCoorY(), fx, fy)))
+                    .orElseThrow();
+            remaining.remove(next);
+            curX = next.getCoorX() == null ? 0 : next.getCoorX();
+            curY = next.getCoorY() == null ? 0 : next.getCoorY();
+
+            List<Map<String, Object>> detail = byLoc.getOrDefault(next.getId(), Collections.emptyList())
+                    .stream().map(pi -> {
+                        Map<String, Object> d = new LinkedHashMap<>();
+                        d.put("pickingId", pi.getPickingId());
+                        d.put("pickNo", pickingMap.get(pi.getPickingId()).getPickNo());
+                        d.put("goodsId", pi.getGoodsId());
+                        d.put("quantity", pi.getQuantity());
+                        return d;
+                    }).collect(Collectors.toList());
+
+            Map<String, Object> node = new LinkedHashMap<>();
+            node.put("step", step++);
+            node.put("locationId", next.getId());
+            node.put("locationCode", next.getLocationCode());
+            node.put("coorX", next.getCoorX());
+            node.put("coorY", next.getCoorY());
+            node.put("items", detail);
+            path.add(node);
+        }
+        return path;
+    }
+
+    private int distance(Integer x1, Integer y1, int x2, int y2) {
+        int dx = (x1 == null ? 0 : x1) - x2;
+        int dy = (y1 == null ? 0 : y1) - y2;
+        return dx * dx + dy * dy;
     }
 
     // ==================== 内部方法 ====================
