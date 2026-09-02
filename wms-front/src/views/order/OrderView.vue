@@ -251,14 +251,14 @@ async function save() {
   }
 }
 
-async function createPicking(row: WmsOrder) {
+async function createPicking(row: WmsOrder | any) {
   await ElMessageBox.confirm(`确认为订单 ${row.orderNo} 生成拣货单？系统将冻结所需库存`, '生成拣货单', { type: 'warning' })
   await pickingApi.createForOrder(row.id)
   ElMessage.success('拣货单已生成，库存已冻结')
   load()
 }
 
-async function openDetail(row: WmsOrder) {
+async function openDetail(row: WmsOrder | any) {
   const res = (await orderApi.detail(row.id)) as any
   detailHeader.value = res.header
   detailItems.value = res.items || []

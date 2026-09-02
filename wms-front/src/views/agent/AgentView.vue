@@ -103,7 +103,7 @@ async function send(text?: string) {
   thinking.value = true
   scrollToBottom()
   try {
-    const res = await agentApi.chat({ sessionId: user.userId?.toString() || 'default', message: content })
+    const res = await agentApi.chat({ sessionId: user.user?.userId?.toString() || 'default', message: content })
     const tools = res.toolTrace ? res.toolTrace.split(',').filter(Boolean).map((t) => t.trim()) : []
     messages.value.push({ role: 'assistant', content: res.reply || '(无回复)', tools })
   } catch {

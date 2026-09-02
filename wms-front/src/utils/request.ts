@@ -25,7 +25,7 @@ request.interceptors.request.use((config) => {
 
 // 响应拦截：统一处理业务码
 request.interceptors.response.use(
-  (response) => {
+  (response): any => {
     const res = response.data as ApiResult
     // 下载类响应直接返回
     if (response.config.responseType === 'blob') return response

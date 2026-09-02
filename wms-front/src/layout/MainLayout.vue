@@ -94,7 +94,14 @@ const router = useRouter()
 const userStore = useUserStore()
 const collapsed = ref(false)
 
-const allMenu = [
+interface MenuItem {
+  path: string
+  title: string
+  icon: string
+  badge?: string
+}
+
+const allMenu: MenuItem[] = [
   { path: '/dashboard', title: '工作台', icon: 'DataBoard' },
   { path: '/warehouse', title: '仓库管理', icon: 'OfficeBuilding' },
   { path: '/location', title: '库位管理', icon: 'Grid' },

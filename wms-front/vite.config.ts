@@ -38,10 +38,5 @@ export default defineConfig({
         changeOrigin: true
       }
     }
-  },
-  // 禁用依赖预构建，避免沙箱环境拦截 .vite/deps_temp_* 删除导致 Vite 崩溃
-  // （预构建的增量优化会创建临时目录再删除，触发安全删除保护）
-  optimizeDeps: {
-    disabled: true
   }
 })

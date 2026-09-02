@@ -179,7 +179,7 @@ function openCreate() {
   dialogVisible.value = true
 }
 
-function openEdit(row: Goods) {
+function openEdit(row: Goods | any) {
   isEdit.value = true
   Object.assign(form, {
     id: row.id, skuCode: row.skuCode, name: row.name, barcode: row.barcode,

@@ -203,10 +203,10 @@ function warehouseName(id?: number) {
 function formatTime(t?: string) {
   return t ? t.replace('T', ' ').slice(0, 19) : '-'
 }
-function diffQty(row: StocktakingItem) {
+function diffQty(row: StocktakingItem | any) {
   return (row.realQty ?? row.bookQty) - row.bookQty
 }
-function diffColor(row: StocktakingItem) {
+function diffColor(row: StocktakingItem | any) {
   const d = diffQty(row)
   if (d > 0) return 'var(--success)'
   if (d < 0) return 'var(--danger)'
@@ -252,14 +252,14 @@ async function save() {
   }
 }
 
-async function start(row: Stocktaking) {
+async function start(row: Stocktaking | any) {
   await ElMessageBox.confirm(`确认发起盘点 ${row.takeNo}？系统将自动生成该仓库所有库存明细`, '发起盘点', { type: 'warning' })
   await stocktakingApi.start(row.id)
   ElMessage.success('已发起盘点，明细已生成')
   load()
 }
 
-async function openWork(row: Stocktaking) {
+async function openWork(row: Stocktaking | any) {
   const res = (await stocktakingApi.detail(row.id)) as any
   workHeader.value = res.header
   workItems.value = (res.items || []).map((it: any) => ({ ...it, realQty: it.realQty ?? it.bookQty }))
@@ -272,12 +272,12 @@ async function refreshWork() {
   workItems.value = (res.items || []).map((it: any) => ({ ...it, realQty: it.realQty ?? it.bookQty }))
 }
 
-async function updateReal(id: number, row: StocktakingItem) {
+async function updateReal(id: number, row: StocktakingItem | any) {
   if (!row.id) return
   await stocktakingApi.enterRealQty(id, { itemId: row.id, realQty: row.realQty })
 }
 
-async function finish(row: Stocktaking) {
+async function finish(row: Stocktaking | any) {
   await ElMessageBox.confirm('确认完成实盘录入？完成后将进入待确认状态', '完成录入', { type: 'warning' })
   await stocktakingApi.finish(row.id)
   ElMessage.success('实盘录入完成')
@@ -285,7 +285,7 @@ async function finish(row: Stocktaking) {
   load()
 }
 
-async function confirm(row: Stocktaking) {
+async function confirm(row: Stocktaking | any) {
   await ElMessageBox.confirm(`确认盘点 ${row.takeNo}？系统将按实盘差异修正库存并记录流水`, '确认盘点', { type: 'warning' })
   saving.value = true
   try {
@@ -297,7 +297,7 @@ async function confirm(row: Stocktaking) {
   }
 }
 
-async function openDetail(row: Stocktaking) {
+async function openDetail(row: Stocktaking | any) {
   const res = (await stocktakingApi.detail(row.id)) as any
   detailHeader.value = res.header
   detailItems.value = res.items || []

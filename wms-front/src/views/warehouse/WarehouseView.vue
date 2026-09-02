@@ -50,7 +50,7 @@
         <el-table-column prop="address" label="地址" min-width="200" show-overflow-tooltip />
         <el-table-column label="状态" width="100">
           <template #default="{ row }">
-            <span class="pill" :class="`pill--${statusMeta(row.status).type}`">{{ statusMeta(row.status).label }}</span>
+            <span class="pill" :class="`pill--${statusMeta(STATUS_COMMON, row.status).type}`">{{ statusMeta(STATUS_COMMON, row.status).label }}</span>
           </template>
         </el-table-column>
         <el-table-column prop="createTime" label="创建时间" width="180">
@@ -164,7 +164,7 @@ function openCreate() {
   dialogVisible.value = true
 }
 
-function openEdit(row: Warehouse) {
+function openEdit(row: Warehouse | any) {
   isEdit.value = true
   Object.assign(form, {
     id: row.id, warehouseCode: row.warehouseCode, name: row.name,

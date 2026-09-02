@@ -158,14 +158,14 @@ function reset() {
   load()
 }
 
-async function start(row: Picking) {
+async function start(row: Picking | any) {
   await ElMessageBox.confirm(`确认开始拣货 ${row.pickNo}？`, '开始拣货', { type: 'warning' })
   await pickingApi.start(row.id)
   ElMessage.success('已开始拣货')
   load()
 }
 
-async function complete(row: Picking) {
+async function complete(row: Picking | any) {
   await ElMessageBox.confirm(`确认完成拣货 ${row.pickNo}？将解冻库存并自动生成出库单草稿`, '完成拣货', { type: 'warning' })
   loading.value = true
   try {
@@ -177,7 +177,7 @@ async function complete(row: Picking) {
   }
 }
 
-async function openDetail(row: Picking) {
+async function openDetail(row: Picking | any) {
   const res = (await pickingApi.detail(row.id)) as any
   detailHeader.value = res.header
   detailItems.value = res.items || []

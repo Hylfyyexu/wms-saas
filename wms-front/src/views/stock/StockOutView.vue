@@ -256,14 +256,14 @@ async function save() {
   }
 }
 
-async function submit(row: StockOut) {
+async function submit(row: StockOut | any) {
   await ElMessageBox.confirm(`确认提交出库单 ${row.outNo} 进入审核？`, '提交', { type: 'warning' })
   await stockOutApi.submit(row.id)
   ElMessage.success('已提交，等待审核')
   load()
 }
 
-function openAudit(row: StockOut, approve: boolean) {
+function openAudit(row: StockOut | any, approve: boolean) {
   if (approve) {
     doAudit(row.id, true)
   } else {
@@ -285,7 +285,7 @@ function doReject() {
   doAudit(rejectId.value, false, rejectRemark.value)
 }
 
-async function execute(row: StockOut) {
+async function execute(row: StockOut | any) {
   await ElMessageBox.confirm(`确认执行出库 ${row.outNo}？执行后扣减库存，库存不足将整单拦截`, '执行出库', { type: 'warning' })
   saving.value = true
   try {
@@ -297,7 +297,7 @@ async function execute(row: StockOut) {
   }
 }
 
-async function openDetail(row: StockOut) {
+async function openDetail(row: StockOut | any) {
   const res = (await stockOutApi.detail(row.id)) as any
   detailHeader.value = res.header
   detailItems.value = res.items || []
