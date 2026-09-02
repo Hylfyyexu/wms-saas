@@ -21,12 +21,16 @@ spring:
             allowedMethods: '*'
             allowedHeaders: '*'
             maxAge: 3600
-      # 服务发现路由：uri 用 lb://服务名（由 Nacos 解析实例 + 客户端负载均衡）
+      # 服务发现路由：uri 用 lb://服务名（由 Eureka 解析实例 + 客户端负载均衡）
       routes:
         - id: wms-user-service
           uri: lb://wms-user-service
           predicates:
             - Path=/api/auth/**, /api/sys-user/**, /api/tenant/**, /api/test/tenant/**
+        - id: wms-goods-service
+          uri: lb://wms-goods-service
+          predicates:
+            - Path=/api/goods/**
         - id: wms-backend
           uri: lb://wms-backend
           predicates:
