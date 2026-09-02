@@ -5,6 +5,11 @@ spring:
   application:
     name: wms-gateway
 
+  # 网关限流依赖 Redis 令牌桶（STEP-33）；本机 Redis 在 localhost:6379
+  redis:
+    host: ${REDIS_HOST:localhost}
+    port: ${REDIS_PORT:6379}
+
   cloud:
     # Eureka 服务发现：本地开发启用 Eureka Server（默认 8761）。
     # 服务注册到 Eureka 后，网关用 lb://服务名 做路由发现 + 客户端负载均衡。
@@ -27,14 +32,35 @@ spring:
           uri: lb://wms-user-service
           predicates:
             - Path=/api/auth/**, /api/sys-user/**, /api/tenant/**, /api/test/tenant/**
+          filters:
+            - name: RequestRateLimiter
+              args:
+                redis-rate-limiter.replenishRate: 10
+                redis-rate-limiter.burstCapacity: 20
+                redis-rate-limiter.requestedTokens: 1
+                keyResolver: "#{@ipKeyResolver}"
         - id: wms-goods-service
           uri: lb://wms-goods-service
           predicates:
             - Path=/api/goods/**
+          filters:
+            - name: RequestRateLimiter
+              args:
+                redis-rate-limiter.replenishRate: 10
+                redis-rate-limiter.burstCapacity: 20
+                redis-rate-limiter.requestedTokens: 1
+                keyResolver: "#{@ipKeyResolver}"
         - id: wms-backend
           uri: lb://wms-backend
           predicates:
             - Path=/**
+          filters:
+            - name: RequestRateLimiter
+              args:
+                redis-rate-limiter.replenishRate: 10
+                redis-rate-limiter.burstCapacity: 20
+                redis-rate-limiter.requestedTokens: 1
+                keyResolver: "#{@ipKeyResolver}"
 
 logging:
   level:

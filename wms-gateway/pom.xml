@@ -28,9 +28,11 @@
             <groupId>org.springframework.cloud</groupId>
             <artifactId>spring-cloud-starter-loadbalancer</artifactId>
         </dependency>
+        <!-- 网关 RequestRateLimiter 令牌桶基于 ReactiveRedisTemplate，必须用 reactive 驱动；
+             gateway 本身是 WebFlux，不可引入 spring-boot-starter-data-redis 的阻塞驱动冲突 -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter-data-redis</artifactId>
+            <artifactId>spring-boot-starter-data-redis-reactive</artifactId>
         </dependency>
 
         <dependency>
