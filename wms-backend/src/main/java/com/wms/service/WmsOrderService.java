@@ -10,7 +10,7 @@ import com.wms.dto.OrderImportReq;
 import com.wms.entity.Goods;
 import com.wms.entity.WmsOrder;
 import com.wms.entity.WmsOrderItem;
-import com.wms.mapper.GoodsMapper;
+import com.wms.client.GoodsClient;
 import com.wms.mapper.WmsOrderItemMapper;
 import com.wms.mapper.WmsOrderMapper;
 import com.wms.tenant.TenantContext;
@@ -44,7 +44,7 @@ public class WmsOrderService {
 
     private final WmsOrderMapper wmsOrderMapper;
     private final WmsOrderItemMapper wmsOrderItemMapper;
-    private final GoodsMapper goodsMapper;
+    private final GoodsClient goodsClient;
 
     /**
      * 导入电商订单（订单头 + 明细一起落库）
@@ -59,9 +59,9 @@ public class WmsOrderService {
         }
         // 平台枚举校验
         validatePlatform(req.getPlatform());
-        // 商品归属校验
+        // 商品归属校验：经 Feign 调商品服务（替代直连 GoodsMapper，服务解耦）
         for (OrderImportReq.OrderItemReq itemReq : req.getItems()) {
-            Goods goods = goodsMapper.selectById(itemReq.getGoodsId());
+            Goods goods = goodsClient.getById(itemReq.getGoodsId()).getData();
             if (goods == null) {
                 throw new BizException(400, "商品不存在: " + itemReq.getGoodsId());
             }

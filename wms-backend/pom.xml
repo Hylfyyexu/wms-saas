@@ -27,6 +27,12 @@
             <artifactId>spring-cloud-starter-netflix-eureka-client</artifactId>
         </dependency>
 
+        <!-- OpenFeign：服务间调用（订单导入经 Feign 调商品服务校验商品，替代直连 GoodsMapper） -->
+        <dependency>
+            <groupId>org.springframework.cloud</groupId>
+            <artifactId>spring-cloud-starter-openfeign</artifactId>
+        </dependency>
+
         <!-- 持久层版本由父工程统一管理 -->
         <!-- ===== Web 层 ===== -->
         <dependency>

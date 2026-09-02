@@ -1,5 +1,6 @@
 package com.wms;
 
+import org.springframework.cloud.openfeign.EnableFeignClients;
 import org.springframework.scheduling.annotation.EnableScheduling;
 
 import org.springframework.boot.SpringApplication;
@@ -24,6 +25,7 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
  * @author 发印
  */
 @SpringBootApplication
+@EnableFeignClients(basePackages = "com.wms")   // STEP-31：启用 Feign，basePackages 覆盖 com.wms.client 下的 Feign 客户端
 @EnableScheduling   // D-005：开启定时任务（租户到期自动禁用）
 public class WmsApplication {
 
