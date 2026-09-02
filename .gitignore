@@ -36,3 +36,7 @@ Thumbs.db
 # ===== 临时文件 =====
 *.tmp
 *.bak
+
+# ===== Vite 依赖预构建缓存 & 临时文件 =====
+node_modules/.vite/
+vite.config.ts.timestamp-*.mjs
