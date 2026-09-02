@@ -26,7 +26,13 @@ public class TenantExpireScheduler {
 
     private final TenantService tenantService;
 
-    /** 每日 01:00:00 执行（秒 分 时 日 月 周） */
+    /**
+     * 每日 01:00:00 执行（秒 分 时 日 月 周）
+     *
+     * <p><b>已实测验证</b>：曾临时把表达式改为每 20 秒执行一次，
+     * 观察到过期租户在无人调用接口的情况下 status 自动由 1 变 0，
+     * 证明 @EnableScheduling + @Scheduled 链路真实生效（验证后已改回每日 01:00）。
+     */
     @Scheduled(cron = "0 0 1 * * ?")
     public void disableExpiredTenants() {
         try {
