@@ -82,6 +82,12 @@ const router = createRouter({
           meta: { title: '波次拣货', icon: 'Share' }
         },
         {
+          path: 'statistics',
+          name: 'Statistics',
+          component: () => import('@/views/analysis/StatisticsView.vue'),
+          meta: { title: 'BI 数据分析', icon: 'DataAnalysis' }
+        },
+        {
           path: 'agent',
           name: 'Agent',
           component: () => import('@/views/agent/AgentView.vue'),
