@@ -1,67 +1,235 @@
-# STEP-18 · BI 数据分析大屏 — 交付概览
+# 电商仓储 SaaS-WMS + AI-Agent — 项目交付总览
 
-> 二期里程碑 STEP-18 完成。与 M4 工作台 Dashboard（前端客户端聚合）**互补而非重复**：本里程碑走**服务端实时聚合**，口径统一、可被 Agent / 导出复用，且随数据增长不会因前端拉全量明细而变慢。
-
-## 做了什么
-
-**后端（服务端聚合，零自定义 SQL）**
-- `service/StatisticsService.java`：6 个租户内内存聚合方法——`overview`(KPI) / `inOutTrend`(出入库趋势) / `warehouseStock`(各仓库存) / `slowMoving`(滞销 TOP) / `movingRate`(动销率) / `lowStock`(低库存预警)。全部走 `LambdaQueryWrapper` + `Map.merge`，租户隔离由 `TenantLineInnerInterceptor` 自动拼 `tenant_id`。
-- `controller/StatisticsController.java`：`/api/statistics/*` 6 个 GET 接口。
-
-**前端（大屏页）**
-- `api/statistics.ts`：6 接口 + 类型定义。
-- `views/analysis/StatisticsView.vue`：6 KPI 卡 + 出入库趋势折线（7/30 日切换）+ 动销率仪表盘 + 各仓库库存柱状 + 滞销 TOP 横向条 + 低库存预警表（含「生成补货入库」预留入口）。
-- `router/index.ts` + `layout/MainLayout.vue`：新增「BI 数据分析」路由与侧边栏菜单。
-
-**文档 / 脚本**
-- `docs/05-二期进展开发文档.md`：STEP-18 标记 ✅ 并补交付物清单（注明 PDF 导出未做）。
-- `docs/00-开发日志.md`：新增 STEP-25 记录（目标/改动/逻辑/验证/下一步）。
-- `wms_statistics_smoke.py`：27 项 DB 真值驱动冒烟脚本。
-
-## 指标口径
-- 在库量 = Σquantity；可用量 = Σ(quantity − frozen)。
-- 出入库趋势：取自 `inventory_log`（IN 取正、OUT 取绝对值），按天连续归并。
-- 动销率 = 统计窗口内产生过 OUT 流水的上架 SKU 数 / 上架 SKU 总数。
-- 滞销 TOP = 距最近一次库存流水天数最长（从未动销排最前，warning 红/黄/绿 = 60/30 天）。
-
-## 验证（DB 真值驱动，27/27 PASS）
-- `mvn -o compile` ✓（125 源）、`npm run build`（vue-tsc + vite）✓。
-- 另起临时实例 `--server.port=8089`（共享同一 MySQL/Redis，不动用户 8080）→ 跑 `wms_statistics_smoke.py` **27/27 PASS**，含租户隔离交叉验证：overview 仓库数 / SKU 数 = DB 直查 `tenant_id=1001 AND is_deleted=0`（与 @TableLogic 口径一致）；Σ各仓可用 = overview 可用；低库存每条 availableQty < safetyStock 且缺口自洽；动销率 movingSku ≤ totalSku 且 rate 计算正确。
-- 验证后已停 8089 实例、清理 `run-8089.log`，确认 8080 仍 200。
-
-## 提交状态
-- 本地提交 `a745c3e`（9 文件 +1058/−1）。README 未改动（按项目约定二期完善后再重写）。
-- 未推送（命令行直连 GitHub 被墙，待用户在 GitHub Desktop 推送）。累计未推送：`dbeb802`(STEP-15) + `a745c3e`(STEP-18)。
-
-## 遗留 / 下一步
-- PDF 导出未做（原里程碑含），列入后续。
-- 用户 8080 仍是旧代码，需重新联网打 jar 部署后 BI 接口 / 大屏页才对 UI 生效。
-- 下一步候选：STEP-19 Agent 增强（RAG 客服 / 销量预测 / 报表自然语言生成，复用本次 statistics 聚合能力）；STEP-16/17 需平台 OAuth 凭据（本机无），暂跳过。
+> 全项目最终状态快照（截至 STEP-38）。README 是 GitHub 入口展示型，本文件是「给 HR / 面试官的快速索引」——更结构化、更可扫描。
+> 编写时间：2026-09-03（项目收尾）。
 
 ---
 
-# STEP-19 · Agent 增强（复用 statistics 聚合的 3 个新工具）— 已交付
+## 一、项目一句话
 
-> 追加在 STEP-18 之后的二期里程碑。全部复用 `StatisticsService` 聚合结果，**零新增表、零新增基础设施（不含向量库）**，且可经 `AgentToolTestController` 绕过大模型直接验证。
+面向中小电商商家的**多租户 SaaS 化仓储管理系统**，从「模块化单体」演进为完整 Spring Cloud 微服务架构，内置 **DeepSeek 驱动的 AI-Agent 智能仓储助手**（11 个 Function-Call 工具）。38 个 STEP、20 张业务表、148 个 Java 类、19 个 Vue 页面、16 条设计决策定稿。
 
-## 做了什么
-- `agent/ToolExecutor.java`：`execute` 的 switch 加 3 分支 `generate_bi_report` / `forecast_sales` / `search_knowledge`；新增 `generateBiReport` / `forecastSales` / `searchKnowledge` + helpers `avgOf` / `nullToZero`；注入 `StatisticsService` 与 `WmsOrderMapper`。
-- `agent/ToolRegistry.java`：`@PostConstruct init()` 注册 `biReportTool()` / `forecastSalesTool()` / `searchKnowledgeTool()`（Function-Call param schema）。
-- `agent/AgentService.java`：`systemPrompt` 增补 3 个工具描述 + 3 个典型任务（报表生成 / 销量预测 / 知识检索）。
-- 文档 / 脚本：`docs/05` 标记 STEP-19 ✅、`docs/00` 新增 STEP-26 记录、`wms_agent_step19_smoke.py`（19 项直测脚本）。
+## 二、技术栈一览
 
-## 三个工具的能力
-- `generate_bi_report`：聚合 overview + 各仓库存 + 滞销 TOP + 动销率 + 低库存 TOP，输出 `kpis / warehouseStock / slowMovingTop / movingRate / lowStockTop / suggestions`（智能补货建议 = TOP3 缺口 SKU + TOP3 红色滞销 + 动销率健康建议），让自然语言报表有结构化底座。
-- `forecast_sales`：从 `inventory_log` OUT 流水按 SKU 算「日均出库量」，`predictedNext7 = round(日均值 × 7)`；趋势 = 近 7 日均值 vs 前 7 日均值（up/down/flat）。
-- `search_knowledge`：轻量 RAG，对 `goods`(name/sku_code) 与 `wms_order`(buyer_name/order_no/address/remark) 做关键字 `LIKE`，租户隔离由 `TenantLineInnerInterceptor` 自动保证。
+| 层 | 技术 |
+|---|---|
+| 后端框架 | Spring Boot 3.2.5 + Spring Cloud 2023.0.1 |
+| 微服务 | Eureka + OpenFeign + Resilience4j + Spring Cloud Gateway |
+| 链路追踪 | Micrometer Tracing + W3C `traceparent` |
+| ORM | MyBatis-Plus 3.5.7 (`spring-boot3-starter`) |
+| 安全 | Spring Security + jjwt 0.12.5（HMAC-SHA256） |
+| 数据库 | MySQL 9.4（共享库 + `tenant_id` 行级隔离） |
+| 缓存 / 限流 / 会话 | Redis 7 |
+| 文档 | Knife4j 4.5.0（OpenAPI3 + Jakarta 命名空间） |
+| Java / 构建 | OpenJDK 17 / Maven 3.9.9 |
+| LLM | DeepSeek V4-Flash（日常）+ V3.2（复杂任务降级），OpenAI 兼容协议 |
+| 前端 | Vue 3.4 + Vite + Element Plus + Axios |
+| 部署 | Docker Compose（MySQL + Redis + Backend + Nginx） |
 
-## 验证（DB 真值驱动，19/19 PASS）
-- `mvn -o compile` ✓（125 源）；联网打 jar → 临时实例 `--server.port=8089` → 经 `AgentToolTestController` 跑 `wms_agent_step19_smoke.py` **19/19 PASS**：报表结构完整且 suggestions 非空；预测 `predictedNext7 ∈ [0, 历史总量]` 且 trend 合法；`search_knowledge` 用 `FRU-APL-001` 命中本租户（tenant=1001）真实商品。验证后已停 8089、清 temp log，8080 仍 200。
+## 三、微服务最终拓扑
 
-## 提交状态
-- 本地提交 `548e741`（7 文件 +384/−1，含自动生成的 `wms-front/src/components.d.ts` 补 `ElEmpty`）。README 未改动。
-- 累计未推送：`dbeb802`(STEP-15) + `a745c3e`(STEP-18) + `548e741`(STEP-19)，待用户在 GitHub Desktop 推送。
+```
+            Vue 3 (5173 dev / 80 prod)
+                      │ Axios
+                      ▼
+       wms-gateway :8090  ── Auth/JWT·RateLimit·Trace MDC
+                      │ lb://
+                      ▼
+       wms-registry :8761 (Eureka)
+                      │
+       ┌──────────────┼──────────────┐
+       ▼              ▼              ▼
+wms-user-service   wms-backend    wms-goods-service
+   :8081             :8080            :8082
+ • Auth/JWT       • Agent 11       • 商品 CRUD
+ • 租户/账号/角色  • 库存·出入库·盘点  • 被 Feign 调用
+ • @Scheduled     • 订单·拣货·波次
+                  • BI 大屏
+                  • OpenFeign → goods-service
+        │
+        ├──── MySQL 9.4 (共享库)
+        └──── Redis 7 (TokenBucket / 会话记忆 / Agent)
+```
 
-## 遗留 / 下一步
-- 向量库版 RAG（语义检索）未做（当前 keyword LIKE）；PDF 导出未做（同 STEP-18）。
-- STEP-16/17 需平台 OAuth 凭据（本机无），暂跳过；下一候选 STEP-20 微服务拆分，或先 GitHub Desktop 推送累计提交。
+## 四、已交付里程碑（38 步）
+
+### M1 · 一期业务（STEP-01 ~ STEP-19）✅
+| STEP | 关键能力 |
+|---|---|
+| 01 | Spring Boot 3.2.5 工程脚手架 + 环境基线 |
+| 02 | 20 张表 DDL + 2 租户种子 |
+| 03 | **多租户底座**：`TenantContext` ThreadLocal + `MybatisPlusConfig` 行级拦截器 + JWT |
+| 04-05 | 仓库/库位/SKU 三件套 + **库存事务（唯一扣减入口 + 乐观锁防超卖）** |
+| 06-08 | 入库/出库/盘点 状态机 + 盘盈盘亏自动计算 |
+| 09 | **订单→拣货→出库** 闭环（D-002 链路闭合） |
+| 10 | 套餐 + 权限切面（`@RequirePackage` + AOP） |
+| 11 | **AI-Agent 智能仓储助手**（DeepSeek + Function-Call + Redis 记忆） |
+| 12-19 | Vue 3 前端 14 页面 + Docker 部署 + 波次拣货 + BI 大屏 + Agent 增强 |
+
+### M2 · 微服务化 + 二期进阶（STEP-20 ~ STEP-38）✅
+| STEP | 关键能力 |
+|---|---|
+| 20 | 微服务骨架：父工程 + `wms-common`（64 共享类）+ 主服务 + 用户服务 + 网关 |
+| 28 | 微服务拆分收尾：路由歧义修复 + 前端代理切网关 |
+| 29 | **服务注册发现 Eureka + 网关 lb:// 负载均衡**（替代下载慢的 Nacos） |
+| 30 | 拆分商品微服务 `wms-goods-service`（Eureka 注册 + 网关 lb:// 路由） |
+| 31 | **服务间调用 OpenFeign + JWT/租户透传**（`FeignAuthInterceptor`） |
+| 32 | **服务间容错 Resilience4j 熔断 + 降级**（503 快速失败） |
+| 33 | **API 网关限流**（Redis 令牌桶 + `RequestRateLimiter`，按 IP 维度） |
+| 34 | **网关统一鉴权前置**（`AuthGlobalFilter` 边界 401，零侵入可回退） |
+| 35 | **网关限流 429 响应体改写**（`ServerHttpResponseDecorator` + `Retry-After: 1`） |
+| 36 | 预研：订单服务拆分评估（依赖摸底 + 三方案对比 + 决策矩阵） |
+| 37 | **分布式链路追踪**（Micrometer Tracing + W3C traceparent，跨服务 traceId 串联） |
+| 38 | **Feign 幂等方法重试**（`IdempotentGetRetryer` + 显式 3+5s 超时） |
+
+## 五、AI-Agent 11 个工具（Function-Call）
+
+| # | 工具 | 能力 |
+|---|---|---|
+| 1 | `query_inventory` | 查库存（按仓库+SKU） |
+| 2 | `query_goods` | 查商品详情 + 安全库存 |
+| 3 | `query_inventory_log` | 查流水（滞销/告警/盘点共用） |
+| 4 | `query_stock_in` | 查入库单（多条件） |
+| 5 | `query_stock_out` | 查出库单（多条件） |
+| 6 | `create_stock_in` | 创建入库单（Agent 自动补货用） |
+| 7 | `create_stock_out` | 创建出库单 |
+| 8 | `get_low_stock_skus` | 列出低库存 SKU（封装复合查询） |
+| 9 | `generate_bi_report` | 一键生成 KPI 报表 + 智能补货建议 |
+| 10 | `forecast_sales` | 按 SKU 时序预测未来 7 日销量 |
+| 11 | `search_knowledge` | 关键字 LIKE 检索（RAG 轻量版） |
+
+**架构要点**：Function-Call 编排 + 工具路由到业务 Service（Agent 包严禁直连数据库）+ Redis 存最近 20 条会话 + DB 存全量审计 + DeepSeek 主备双模型降级。
+
+## 六、设计决策清单（D-001 ~ D-016）
+
+| # | 决策要点 |
+|---|---|
+| D-001 | 库存扣减的唯一入口：只有出库单 `execute` 才改 `quantity`（拣货只动 `frozen_quantity`） |
+| D-002 | 订单→拣货→出库 闭环：拣货完成自动生成出库草稿 |
+| D-003 | 套餐权限切面：`@RequirePackage` + AOP，独立于 RBAC |
+| D-004 | `sys_user` 白名单 + 租户查询手动拼条件（防平台管理员越权） |
+| D-005 | 租户到期自动禁用：`@Scheduled` 每日扫 + 登录/接口联动 |
+| D-006 | 端口保持 8080（Spring Boot 默认，演示与文档统一） |
+| D-007 | MySQL 9.4 兼容：实测通过，JDBC URL 需带时区与编码 |
+| D-008 | 测试数据自产：2 租户种子（水果 1001 / 数码 1002 + 平台管理员） |
+| D-009-D-012 | 业务枚举：订单平台 / 入库来源 / 出库类型 |
+| D-013 | AI-Agent 一期 4 任务（补货/滞销/盘点/告警）+ 8 工具（后扩到 11） |
+| D-014 | 滞销阈值三级：30/60/90 天（基于电商行业调研，含黄红绿预警） |
+| D-015 | LLM 接入：OpenAI 兼容协议 + 中转站 + V4-Flash/V3.2 主备分层调度 |
+| D-016 | Feign 幂等重试：仅 GET/HEAD/OPTIONS/TRACE，与 Resilience4j 熔断分工清晰 |
+
+**完整记录与风险评估**：[`docs/02-决策记录.md`](docs/02-决策记录.md)
+
+## 七、秋招可讲角度（7 条，每条 5 分钟支撑）
+
+### 1️⃣ 架构演进：模块化单体 → 完整微服务
+
+按 16 条决策、38 个 STEP 的演进路径，每步都先勘察依赖、评估风险、确认后再动手。这种「演进式架构」比一上来就上全套微服务实在得多——能讲清楚每一步的收益与代价。
+
+### 2️⃣ 多租户数据隔离：共享库 + 行级自动拦截 + 白名单
+
+- `TenantLineInnerInterceptor` 自动给所有业务 SQL 拼 `tenant_id`
+- `sys_user` 因平台管理员 `tenant_id=NULL` 加入白名单 → **租户查询手动拼条件防越权**
+- 跨租户真值冒烟：27 项断言全过
+
+### 3️⃣ 库存唯一扣减入口 + 乐观锁防超卖
+
+- `StockOutService.execute` 是全仓扣减 `inventory.quantity` 的**唯一**入口
+- `PickingService` 只动 `frozen_quantity`（冻结），出库时再解冻并扣减
+- 状态机：草稿→待审核→已审核→已完成，绕行即抛 403
+- `inventory.version` 乐观锁 + `SELECT FOR UPDATE` 双保险
+
+### 4️⃣ AI-Agent 设计：Function-Call + 业务隔离
+
+- `ToolExecutor` 通过工具名路由到业务 Service，**Agent 包严禁直连数据库**（开发铁律第 2 条）
+- 系统 Prompt 限定仓储场景，Tool schema 严格描述入参 / 返回
+- Redis 存最近 20 条会话（key: `agent:session:{sessionId}`）+ DB 存全量（审计 / 复盘 / Redis 过期后回看）
+
+### 5️⃣ 微服务三层容错：重试 + 熔断 + 限流
+
+| 故障类型 | 应对策略 |
+|---|---|
+| 瞬时抖动（网络闪断、GC 停顿） | **`IdempotentGetRetryer` 只对 GET/HEAD/OPTIONS/TRACE 重试** + 指数退避 |
+| 持续故障（下游长时间不可用） | **Resilience4j** 熔断 30s 失败率 50% open → 10s 半开探测 |
+| 突发流量（恶意刷接口） | **Redis 令牌桶** 网关限流 burstCapacity=20 |
+
+**整体止损链**：单次 3+5s 超时 × 3 次 ≈ 24s → 熔断 open → 半开 → 恢复。**重试发生在熔断器内部**，分工清晰不重叠。
+
+### 6️⃣ 网关限流 + 鉴权前置 + 响应体改写
+
+- `AuthGlobalFilter`（@Order(-2)）边界拦截 401
+- `ServerHttpResponseDecorator` 改写限流器空 body 为项目统一 JSON + `Retry-After: 1`
+- **关键**：装饰器必须在限流器之前安装（@Order(0) < 限流器 order 1），否则来不及装
+- 网关只校验不重写 → 保留单信任源（token），未来可平滑升级为「信头优先、token 兜底」
+
+### 7️⃣ 链路追踪的 WebFlux 踩坑
+
+SCG 自带 tracing（`ObservedRequestHttpHeadersFilter`），但 WebFlux 网关的 MDC 不自动填。需要自建 Filter 写 MDC：
+
+- ❌ 不能 `nextSpan()`（会被 SCG 覆盖，导致日志与下游出现两个 traceId）
+- ✅ 正解是 `Mono.deferContextual` 从 Reactor Context 读 observation（键名 `micrometer.observation`）
+- ✅ `traceparent` 由 SCG 自己注入，下游 `micrometer-tracing-bridge-brave` 自动 join
+
+## 八、关键数字
+
+| 维度 | 数量 |
+|---|---|
+| 微服务模块 | 6 |
+| Java 源文件 | 148 |
+| 数据库表 | 20（共享库多租户） |
+| Vue 页面 | 19 |
+| API 接口（按 Controller 数） | 13 主服务 + 多服务挂载 |
+| AI-Agent 工具 | 11 |
+| 设计决策条目 | 16（全部 ✅ 已定稿） |
+| 冒烟测试脚本 | 7 |
+| 文档 | 7 份（00~06） + 总览 1 份 |
+
+## 九、文档索引
+
+| 路径 | 用途 |
+|---|---|
+| `README.md` | GitHub 入口展示（徽章 / 架构图 / 技术栈 / 快速开始 / 亮点） |
+| `overview.md` | **本文件**（HR / 面试官快速索引） |
+| `docs/00-开发日志.md` | 38 步开发完整流水（按时间倒序） |
+| `docs/01-环境说明.md` | 环境启动命令 + 已踩过的 5 大坑 |
+| `docs/02-决策记录.md` | D-001 ~ D-016 设计决策（含风险与取舍） |
+| `docs/03-一期开发项目书.md` | 一期功能清单 / 权限矩阵 / 验收标准 |
+| `docs/04-ER图.md` | 20 张表 ER 关系图 |
+| `docs/05-二期进展开发文档.md` | 二期里程碑 + 收尾总账 |
+| `docs/06-订单服务拆分评估.md` | STEP-36 预研：依赖摸底 + 三方案对比 |
+
+## 十、测试与验证
+
+7 个 **DB 真值驱动** 的冒烟测试脚本（`Python + urllib`）：
+
+| 脚本 | 验证项数 |
+|---|---|
+| `tenant_verify.py` / `tenant_verify2.py` | 多租户白屏修复 + 跨租户隔离 |
+| `wms_statistics_smoke.py` | BI 大屏 27 项（含跨租户交叉验证） |
+| `wms_agent_step19_smoke.py` | Agent 增强 19 项（报表 / 预测 / 检索） |
+| `wms_agent_tool_smoke.py` | Agent 8 工具全覆盖 |
+| `wms_wave_smoke.py` | 波次拣货 14 项 |
+| `wms_d005_tenant_expire_smoke.py` | 租户到期自动禁用 33 项严格断言 |
+
+**核心原则**：DB 真值驱动（不写死期望值） · 自插自清（`SMOKE-` 前缀） · 隔离快照（执行前后比对待测行） · 临时端口跑实例（不动生产实例）。
+
+## 十一、快速验证
+
+```bash
+git clone https://github.com/Hylfyyexu/wms-saas.git
+cd wms-saas
+cp .env.example .env
+cd wms-front && npm install && npm run build && cd ..
+docker-compose up -d
+
+# 入口
+# 前台：http://localhost
+# 接口文档：http://localhost:8080/doc.html
+# 测试账号：admin / 123456（水果租户 1001）
+```
+
+详见 [README.md](README.md) 与 [`docs/01-环境说明.md`](docs/01-环境说明.md)。
+
+---
+
+**项目状态**：✅ 已收尾，38 个 STEP 全部完成并验证；微服务基线完备，可作为秋招简历项目演示。最新提交：`9ab3323 docs: 重写 README 为 GitHub 项目介绍型`。
