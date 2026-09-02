@@ -15,6 +15,13 @@ spring:
     openfeign:
       circuitbreaker:
         enabled: true
+      client:
+        config:
+          # 超时必须显式配（STEP-38）：默认值 connectTimeout=10s / readTimeout=60s 过长，
+          # 叠加 3 次重试最坏可拖到 3 分钟，足以把 Tomcat 线程池打满（重试是放大器，不是减压阀）
+          default:
+            connectTimeout: 3000    # 建连 3s：同机/同网段绰绰有余
+            readTimeout: 5000       # 读取 5s：商品查询是简单主键查询，不该更慢
 
   # ===== 数据源 =====
   datasource:
@@ -91,6 +98,17 @@ resilience4j:
         failureRateThreshold: 50
         waitDurationInOpenState: 10s
         permittedNumberOfCallsInHalfOpenState: 2
+
+# ===== Feign 幂等重试（STEP-38）=====
+# 只对 GET/HEAD/OPTIONS/TRACE 等安全方法重试（见 IdempotentGetRetryer）；
+# POST/PUT/DELETE 一律不重试 —— 重复下单、重复扣库存的代价比一次失败高得多。
+# 重试消化「瞬时故障」，熔断（上一段）兜底「持续故障」，两者分工不重叠。
+wms:
+  feign:
+    retry:
+      max-attempts: 3              # 总尝试次数（含首次）：3 = 首次 1 次 + 重试 2 次
+      backoff-millis: 100          # 首次退避 100ms，之后指数增长 100 → 200 → 400
+      max-backoff-millis: 1000     # 退避上限 1s，防止指数增长失控
 
 # ===== AI-Agent 大模型（D-015 决策）=====
 # 说明：STEP-11 才会真正用到，此处先占位，避免后面改配置
