@@ -1,0 +1,9 @@
+/* Element Plus 主题定制 —— 品牌蓝 #185FA5
+   通过覆盖 Element 的 SCSS 变量实现全局换肤，避免 AI 默认模板感 */
+@forward "element-plus/theme-chalk/src/common/var.scss" with (
+  $colors: (
+    "primary": (
+      "base": #185fa5
+    )
+  )
+);

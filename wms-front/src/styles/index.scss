@@ -1,0 +1,137 @@
+/* ============================================================
+   全局样式：Reset + 通用类 + 微交互
+   ============================================================ */
+@use "./tokens.scss" as *;
+
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  height: 100%;
+  font-family: var(--font-sans);
+  font-size: 14px;
+  color: var(--ink-700);
+  background: var(--bg);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+a {
+  color: var(--brand-600);
+  text-decoration: none;
+  transition: color 0.2s;
+  &:hover {
+    color: var(--brand-700);
+  }
+}
+
+/* 页面容器 */
+.page {
+  padding: 20px 24px;
+}
+
+/* 页面标题区 */
+.page-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 20px;
+
+  .page-title {
+    font-size: 20px;
+    font-weight: 500;
+    color: var(--ink-900);
+    letter-spacing: -0.01em;
+  }
+  .page-desc {
+    font-size: 13px;
+    color: var(--ink-400);
+    margin-top: 4px;
+    line-height: 1.6;
+  }
+}
+
+/* 卡片 */
+.card {
+  background: var(--bg-card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+}
+
+/* 筛选栏 */
+.filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+  margin-bottom: 16px;
+  padding: 14px 16px;
+  background: var(--bg-card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+/* 通用滚动条（浏览器）/ Firefox */
+*::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+*::-webkit-scrollbar-thumb {
+  background: var(--line-strong);
+  border-radius: 4px;
+}
+*::-webkit-scrollbar-thumb:hover {
+  background: var(--brand-200);
+}
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent;
+}
+
+/* 数字表格数字等宽，对齐更专业 */
+.num,
+.el-table .cell.num {
+  font-variant-numeric: tabular-nums;
+  font-family: var(--font-mono);
+}
+
+/* 过渡微交互 */
+.fade-enter-active,
+.fade-leave-active {
+  transition: opacity 0.18s ease;
+}
+.fade-enter-from,
+.fade-leave-to {
+  opacity: 0;
+}
+
+/* 状态胶囊小徽标 */
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 12px;
+  line-height: 20px;
+  font-weight: 500;
+  &::before {
+    content: "";
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: currentColor;
+  }
+}
+.pill--success { background: #e6f4ee; color: #127a58; }
+.pill--warning { background: #fdf3e3; color: #9a5f0c; }
+.pill--danger  { background: #fdeeee; color: #b5322f; }
+.pill--info    { background: #e6f1fb; color: #185fa5; }
+.pill--muted   { background: #eef1f6; color: #55637a; }

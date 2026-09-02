@@ -1,0 +1,54 @@
+/* ============================================================
+   全局设计令牌 (Design Tokens)
+   高端专业科技风：白底 + 品牌蓝强调色
+   借鉴 Linear/Stripe/Vercel 的克制用色与层次系统
+   ============================================================ */
+:root {
+  /* 品牌色阶 */
+  --brand-50: #e6f1fb;
+  --brand-100: #b5d4f4;
+  --brand-200: #85b7eb;
+  --brand-400: #378add;
+  --brand-500: #2a76c4;
+  --brand-600: #185fa5;
+  --brand-700: #12508e;
+  --brand-800: #0c447c;
+  --brand-900: #042c53;
+
+  /* 中性色 —— 用带蓝调的灰替代纯灰，更显专业 */
+  --ink-900: #0a1626;      /* 近黑标题 */
+  --ink-800: #12202f;      /* 次标题强 */
+  --ink-700: #1e2a3a;      /* 次标题 */
+  --ink-500: #55637a;      /* 正文 */
+  --ink-400: #6b7a93;      /* 次要文字 */
+  --ink-300: #93a1b5;      /* 占位/提示 */
+  --ink-100: #eef1f6;      /* 浅灰底 */
+  --line: #e4e9f0;         /* 1px 边框 */
+  --line-strong: #d3dbe6;
+  --border: #e4e9f0;       /* 边框别名 */
+  --bg: #f5f7fb;           /* 页面背景 */
+  --bg-card: #ffffff;      /* 卡片背景 */
+  --surface: #ffffff;      /* 表面对齐卡背 */
+
+  /* 语义色 */
+  --success: #1d9e75;
+  --warning: #ba7517;
+  --danger: #e24b4a;
+  --info: #378add;
+
+  /* 阴影 —— 带品牌温度，柔和 */
+  --shadow-sm: 0 1px 2px rgba(10, 22, 38, 0.04);
+  --shadow-md: 0 4px 16px rgba(24, 95, 165, 0.08);
+  --shadow-lg: 0 12px 40px rgba(24, 95, 165, 0.12);
+
+  --radius-sm: 6px;
+  --radius: 10px;
+  --radius-lg: 14px;
+
+  --sidebar-width: 232px;
+  --topbar-height: 56px;
+
+  /* 字体 */
+  --font-sans: "Inter", "PingFang SC", "Microsoft YaHei", -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: "JetBrains Mono", "SFMono-Regular", Consolas, "Courier New", monospace;
+}

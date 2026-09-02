@@ -65,6 +65,12 @@
             <artifactId>spring-boot-starter-security</artifactId>
         </dependency>
 
+        <!-- ===== AOP：STEP-10 套餐权限切面（D-003） ===== -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-aop</artifactId>
+        </dependency>
+
         <!-- JWT：0.12.x 起 API 与实现分离，必须同时引 api / impl / jackson 三个 -->
         <dependency>
             <groupId>io.jsonwebtoken</groupId>

@@ -1,13 +1,27 @@
 package com.wms.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.metadata.IPage;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.wms.common.BizException;
+import com.wms.common.PageResult;
+import com.wms.entity.Goods;
 import com.wms.entity.Inventory;
 import com.wms.entity.InventoryLog;
+import com.wms.entity.Location;
+import com.wms.entity.Warehouse;
+import com.wms.mapper.GoodsMapper;
 import com.wms.mapper.InventoryLogMapper;
 import com.wms.mapper.InventoryMapper;
+import com.wms.mapper.LocationMapper;
+import com.wms.mapper.WarehouseMapper;
 import com.wms.tenant.TenantContext;
 import com.wms.util.BizNoGenerator;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -38,6 +52,9 @@ public class InventoryService {
 
     private final InventoryMapper inventoryMapper;
     private final InventoryLogMapper inventoryLogMapper;
+    private final GoodsMapper goodsMapper;
+    private final WarehouseMapper warehouseMapper;
+    private final LocationMapper locationMapper;
 
     // ==================== 核心五方法 ====================
 
@@ -209,5 +226,58 @@ public class InventoryService {
         log.setOperatorId(operatorId);
         log.setRemark(remark);
         inventoryLogMapper.insert(log);
+    }
+
+    // ==================== 查询 ====================
+
+    /**
+     * 库存分页查询（追加仓库/库位/商品名称）。租户隔离由拦截器自动完成。
+     */
+    public PageResult<Map<String, Object>> page(Integer pageNum, Integer pageSize,
+                                        Long warehouseId, Long goodsId, Integer lowStock) {
+        LambdaQueryWrapper<Inventory> wrapper = new LambdaQueryWrapper<>();
+        if (warehouseId != null) {
+            wrapper.eq(Inventory::getWarehouseId, warehouseId);
+        }
+        if (goodsId != null) {
+            wrapper.eq(Inventory::getGoodsId, goodsId);
+        }
+        if (lowStock != null && lowStock == 1) {
+            // 只看可用量低于安全库存的（先在 SQL 层过滤出全部，再在内存里按商品安全库存判断）
+            wrapper.gt(Inventory::getQuantity, 0);
+        }
+        wrapper.orderByDesc(Inventory::getUpdateTime);
+        IPage<Inventory> page = inventoryMapper.selectPage(new Page<>(pageNum, pageSize), wrapper);
+
+        List<Map<String, Object>> vos = new ArrayList<>();
+        for (Inventory inv : page.getRecords()) {
+            Map<String, Object> vo = new HashMap<>();
+            vo.put("id", inv.getId());
+            vo.put("warehouseId", inv.getWarehouseId());
+            vo.put("locationId", inv.getLocationId());
+            vo.put("goodsId", inv.getGoodsId());
+            vo.put("quantity", inv.getQuantity());
+            vo.put("frozenQuantity", inv.getFrozenQuantity());
+            vo.put("availableQuantity", inv.getQuantity() - inv.getFrozenQuantity());
+
+            Warehouse w = inv.getWarehouseId() != null ? warehouseMapper.selectById(inv.getWarehouseId()) : null;
+            Location l = inv.getLocationId() != null ? locationMapper.selectById(inv.getLocationId()) : null;
+            Goods g = inv.getGoodsId() != null ? goodsMapper.selectById(inv.getGoodsId()) : null;
+            vo.put("warehouseName", w != null ? w.getName() : null);
+            vo.put("warehouseCode", w != null ? w.getWarehouseCode() : null);
+            vo.put("locationCode", l != null ? l.getLocationCode() : null);
+            vo.put("goodsName", g != null ? g.getName() : null);
+            vo.put("skuCode", g != null ? g.getSkuCode() : null);
+            vo.put("safetyStock", g != null ? g.getSafetyStock() : null);
+
+            if (lowStock != null && lowStock == 1) {
+                int safety = g != null && g.getSafetyStock() != null ? g.getSafetyStock() : 0;
+                if (((Number) vo.get("availableQuantity")).intValue() >= safety) {
+                    continue; // 过滤掉不缺货的
+                }
+            }
+            vos.add(vo);
+        }
+        return PageResult.of(page.getTotal(), vos);
     }
 }
