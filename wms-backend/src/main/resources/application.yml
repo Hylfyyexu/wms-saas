@@ -11,6 +11,10 @@ spring:
       client:
         service-url:
           defaultZone: ${EUREKA_URL:http://localhost:8761/eureka}
+    # Feign 熔断：开启后 @FeignClient(fallback=...) 在调用失败/熔断时走降级逻辑
+    openfeign:
+      circuitbreaker:
+        enabled: true
 
   # ===== 数据源 =====
   datasource:
@@ -75,6 +79,18 @@ knife4j:
   enable: true
   setting:
     language: zh_cn
+
+# ===== Resilience4j 熔断配置（STEP-32，作用在 Feign 客户端 wms-goods-service）=====
+# 实例名 = @FeignClient 的 name；滑动窗口 5 次调用、失败率 50% 即熔断，开放态 10s 后半开探测
+resilience4j:
+  circuitbreaker:
+    instances:
+      wms-goods-service:
+        slidingWindowSize: 5
+        minimumNumberOfCalls: 3
+        failureRateThreshold: 50
+        waitDurationInOpenState: 10s
+        permittedNumberOfCallsInHalfOpenState: 2
 
 # ===== AI-Agent 大模型（D-015 决策）=====
 # 说明：STEP-11 才会真正用到，此处先占位，避免后面改配置

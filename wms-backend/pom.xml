@@ -33,6 +33,12 @@
             <artifactId>spring-cloud-starter-openfeign</artifactId>
         </dependency>
 
+        <!-- Resilience4j 熔断：Feign 服务间调用的容错（商品服务宕机时快速失败/降级，避免雪崩） -->
+        <dependency>
+            <groupId>org.springframework.cloud</groupId>
+            <artifactId>spring-cloud-starter-circuitbreaker-resilience4j</artifactId>
+        </dependency>
+
         <!-- 持久层版本由父工程统一管理 -->
         <!-- ===== Web 层 ===== -->
         <dependency>
