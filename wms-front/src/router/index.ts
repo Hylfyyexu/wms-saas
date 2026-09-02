@@ -86,6 +86,12 @@ const router = createRouter({
           name: 'Tenant',
           component: () => import('@/views/tenant/TenantView.vue'),
           meta: { title: '租户管理', icon: 'User', platform: true }
+        },
+        {
+          path: 'user',
+          name: 'User',
+          component: () => import('@/views/tenant/UserView.vue'),
+          meta: { title: '账号管理', icon: 'Avatar', platform: true }
         }
       ]
     },

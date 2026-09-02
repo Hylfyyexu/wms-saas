@@ -113,20 +113,24 @@ const allMenu: MenuItem[] = [
   { path: '/order', title: '电商订单', icon: 'ShoppingCart' },
   { path: '/picking', title: '拣货单', icon: 'Suitcase' },
   { path: '/agent', title: 'AI 智能助手', icon: 'ChatDotRound' },
-  { path: '/tenant', title: '租户管理', icon: 'User' }
+  { path: '/tenant', title: '租户管理', icon: 'User' },
+  { path: '/user', title: '账号管理', icon: 'Avatar' }
 ]
 
-// 按角色过滤可见菜单
+// 按角色过滤可见菜单（前端仅做体验优化，真正的权限拦截在后端 @RequireRole）
 const visibleMenu = computed(() => {
   const role = userStore.user?.roleCode
   const paths = allMenu.map((m) => m.path)
   if (role === 'PLATFORM') {
-    return paths.filter((p) => p !== '/agent') // 平台管理员不进入具体租户业务（占位）
+    // 平台管理员：租户管理 + 账号管理（平台域）；不进具体租户业务（含 AI 助手）
+    return paths.filter((p) => p !== '/agent')
   }
-  if (role === 'OPERATOR') {
-    return paths.filter((p) => p !== '/tenant') // 操作员不看租户管理
+  if (role === 'TENANT_ADMIN') {
+    // 租户管理员：账号管理（本租户），不看租户管理
+    return paths.filter((p) => p !== '/tenant')
   }
-  return paths.filter((p) => p !== '/tenant')
+  // OPERATOR：仅业务操作，不看任何管理入口
+  return paths.filter((p) => p !== '/tenant' && p !== '/user')
 })
 
 const menuItems = allMenu
