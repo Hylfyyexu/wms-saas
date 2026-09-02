@@ -5,28 +5,23 @@
     <modelVersion>4.0.0</modelVersion>
 
     <parent>
-        <groupId>org.springframework.boot</groupId>
-        <artifactId>spring-boot-starter-parent</artifactId>
-        <version>3.2.5</version>
-        <relativePath/>
+        <groupId>com.wms</groupId>
+        <artifactId>wms-saas</artifactId>
+        <version>1.0.0</version>
     </parent>
 
-    <groupId>com.wms</groupId>
     <artifactId>wms-backend</artifactId>
-    <version>1.0.0</version>
     <name>wms-backend</name>
-    <description>电商仓储 SaaS-WMS 多租户仓储管理系统</description>
-
-    <properties>
-        <java.version>17</java.version>
-        <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
-        <mybatis-plus.version>3.5.7</mybatis-plus.version>
-        <knife4j.version>4.5.0</knife4j.version>
-        <jjwt.version>0.12.5</jjwt.version>
-        <hutool.version>5.8.29</hutool.version>
-    </properties>
+    <description>电商仓储 SaaS-WMS 主业务服务（商品 / 库存 / 出入库 / 盘点 / 订单 / 拣货 / Agent / BI）</description>
 
     <dependencies>
+        <!-- 公共模块 -->
+        <dependency>
+            <groupId>com.wms</groupId>
+            <artifactId>wms-common</artifactId>
+        </dependency>
+
+        <!-- 持久层版本由父工程统一管理 -->
         <!-- ===== Web 层 ===== -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
@@ -40,11 +35,10 @@
         </dependency>
 
         <!-- ===== 持久层 ===== -->
-        <!-- 注意：SpringBoot 3 必须用 -spring-boot3-starter 后缀，旧版会报 javax/jakarta 类找不到 -->
+        <!-- 持久层版本由父工程统一管理 -->
         <dependency>
             <groupId>com.baomidou</groupId>
             <artifactId>mybatis-plus-spring-boot3-starter</artifactId>
-            <version>${mybatis-plus.version}</version>
         </dependency>
 
         <dependency>
@@ -71,46 +65,37 @@
             <artifactId>spring-boot-starter-aop</artifactId>
         </dependency>
 
-        <!-- JWT：0.12.x 起 API 与实现分离，必须同时引 api / impl / jackson 三个 -->
+        <!-- JWT 版本由父工程统一管理 -->
         <dependency>
             <groupId>io.jsonwebtoken</groupId>
             <artifactId>jjwt-api</artifactId>
-            <version>${jjwt.version}</version>
         </dependency>
         <dependency>
             <groupId>io.jsonwebtoken</groupId>
             <artifactId>jjwt-impl</artifactId>
-            <version>${jjwt.version}</version>
             <scope>runtime</scope>
         </dependency>
         <dependency>
             <groupId>io.jsonwebtoken</groupId>
             <artifactId>jjwt-jackson</artifactId>
-            <version>${jjwt.version}</version>
             <scope>runtime</scope>
         </dependency>
 
-        <!-- ===== 接口文档：Knife4j，启动后访问 /doc.html ===== -->
-        <!-- SpringBoot 3 需要 openapi3 + jakarta 版本，普通版启动即失败 -->
+        <!-- 接口文档 -->
         <dependency>
             <groupId>com.github.xiaoymin</groupId>
             <artifactId>knife4j-openapi3-jakarta-spring-boot-starter</artifactId>
-            <version>${knife4j.version}</version>
         </dependency>
 
-        <!-- ===== 工具 ===== -->
-        <!-- Lombok：@Data @Slf4j 等，消除 getter/setter 样板代码 -->
+        <!-- 工具 -->
         <dependency>
             <groupId>org.projectlombok</groupId>
             <artifactId>lombok</artifactId>
             <optional>true</optional>
         </dependency>
-
-        <!-- Hutool：雪花ID、Bean拷贝、日期处理、加密等瑞士军刀 -->
         <dependency>
             <groupId>cn.hutool</groupId>
             <artifactId>hutool-all</artifactId>
-            <version>${hutool.version}</version>
         </dependency>
 
         <!-- ===== 测试 ===== -->

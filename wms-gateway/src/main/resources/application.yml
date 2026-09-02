@@ -1,0 +1,41 @@
+server:
+  port: 8090
+
+spring:
+  application:
+    name: wms-gateway
+
+  cloud:
+    # Nacos 服务发现：本地开发默认关闭（需先启动 Nacos standalone 在 8848）。
+    # 启用方式：把 enabled/register-enabled 改为 true，并把下方 uri 改为 lb://wms-user-service、lb://wms-backend
+    nacos:
+      discovery:
+        enabled: false
+        register-enabled: false
+        server-addr: localhost:8848
+    gateway:
+      # 开启跨域，让前端 5173 直连网关
+      globalcors:
+        cors-configurations:
+          '[/**]':
+            allowedOrigins: '*'
+            allowedMethods: '*'
+            allowedHeaders: '*'
+            maxAge: 3600
+      # 静态路由：第一阶段先不依赖 Nacos，直接指向本地服务
+      routes:
+        - id: wms-user-service
+          uri: http://localhost:8081
+          predicates:
+            - Path=/api/auth/**, /api/sys-user/**, /api/tenant/**, /api/test/tenant/**
+        - id: wms-backend
+          uri: http://localhost:8080
+          predicates:
+            - Path=/**
+
+logging:
+  level:
+    org.springframework.cloud.gateway: debug
+    com.wms: debug
+  pattern:
+    console: '%d{yyyy-MM-dd HH:mm:ss.SSS} [%thread] %-5level %logger{36} - %msg%n'
