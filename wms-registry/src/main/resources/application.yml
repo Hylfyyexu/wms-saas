@@ -1,0 +1,25 @@
+server:
+  port: 8761
+
+spring:
+  application:
+    name: wms-registry
+
+eureka:
+  client:
+    # 注册中心自身不作为客户端注册（standalone 模式）
+    register-with-eureka: false
+    fetch-registry: false
+    service-url:
+      defaultZone: ${EUREKA_URL:http://localhost:8761/eureka}
+  server:
+    # 本地开发环境关闭自我保护，便于实例下线后立即从列表移除
+    enable-self-preservation: false
+    eviction-interval-timer-in-ms: 5000
+
+# 关闭 Eureka 自带的 actuator 安全校验干扰（开发环境）
+management:
+  endpoints:
+    web:
+      exposure:
+        include: '*'

@@ -6,13 +6,12 @@ spring:
     name: wms-gateway
 
   cloud:
-    # Nacos 服务发现：本地开发默认关闭（需先启动 Nacos standalone 在 8848）。
-    # 启用方式：把 enabled/register-enabled 改为 true，并把下方 uri 改为 lb://wms-user-service、lb://wms-backend
-    nacos:
-      discovery:
-        enabled: false
-        register-enabled: false
-        server-addr: localhost:8848
+    # Eureka 服务发现：本地开发启用 Eureka Server（默认 8761）。
+    # 服务注册到 Eureka 后，网关用 lb://服务名 做路由发现 + 客户端负载均衡。
+    eureka:
+      client:
+        service-url:
+          defaultZone: ${EUREKA_URL:http://localhost:8761/eureka}
     gateway:
       # 开启跨域，让前端 5173 直连网关
       globalcors:
@@ -22,14 +21,14 @@ spring:
             allowedMethods: '*'
             allowedHeaders: '*'
             maxAge: 3600
-      # 静态路由：第一阶段先不依赖 Nacos，直接指向本地服务
+      # 服务发现路由：uri 用 lb://服务名（由 Nacos 解析实例 + 客户端负载均衡）
       routes:
         - id: wms-user-service
-          uri: http://localhost:8081
+          uri: lb://wms-user-service
           predicates:
             - Path=/api/auth/**, /api/sys-user/**, /api/tenant/**, /api/test/tenant/**
         - id: wms-backend
-          uri: http://localhost:8080
+          uri: lb://wms-backend
           predicates:
             - Path=/**
 

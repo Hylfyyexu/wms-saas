@@ -21,6 +21,12 @@
             <artifactId>wms-common</artifactId>
         </dependency>
 
+        <!-- Eureka 服务发现客户端：注册到 Eureka Server(8761)，供网关 lb:// 路由发现 -->
+        <dependency>
+            <groupId>org.springframework.cloud</groupId>
+            <artifactId>spring-cloud-starter-netflix-eureka-client</artifactId>
+        </dependency>
+
         <!-- 持久层版本由父工程统一管理 -->
         <!-- ===== Web 层 ===== -->
         <dependency>

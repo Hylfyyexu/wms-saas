@@ -24,6 +24,7 @@
         <module>wms-backend</module>
         <module>wms-user-service</module>
         <module>wms-gateway</module>
+        <module>wms-registry</module>
     </modules>
 
     <properties>
