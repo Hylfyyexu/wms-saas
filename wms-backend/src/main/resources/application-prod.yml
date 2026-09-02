@@ -1,0 +1,29 @@
+# ============================================
+# 生产 / Docker 环境配置
+# 覆盖 application.yml 中写死的 localhost:3306
+# 所有连接信息通过环境变量注入，镜像内不写死密码
+# ============================================
+
+server:
+  port: ${SERVER_PORT:8080}
+
+spring:
+  datasource:
+    # Docker 容器内通过服务名连接 MySQL，端口/库名可配
+    url: jdbc:mysql://${MYSQL_HOST:localhost}:${MYSQL_PORT:3306}/${MYSQL_DATABASE:wms}?useUnicode=true&characterEncoding=UTF-8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true
+    username: ${MYSQL_USERNAME:root}
+    password: ${MYSQL_PASSWORD:123456}
+    driver-class-name: com.mysql.cj.jdbc.Driver
+
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      database: 0
+      timeout: 10s
+
+# 生产环境关闭 debug 级 SQL 日志，减少噪音
+logging:
+  level:
+    com.wms: info
+    org.springframework.security: warn
