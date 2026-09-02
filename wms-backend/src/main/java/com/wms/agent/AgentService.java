@@ -6,6 +6,7 @@ import com.wms.dto.ChatRequest;
 import com.wms.entity.AgentChatRecord;
 import com.wms.mapper.AgentChatRecordMapper;
 import com.wms.tenant.TenantContext;
+import com.wms.util.CurrentUserUtil;
 import com.wms.vo.ChatResponse;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -123,13 +124,23 @@ public class AgentService {
                 你能用这些工具：
                 - query_inventory(warehouseCode, skuCode)：查某仓库某商品库存。返回 totalQuantity 在库、availableQuantity 可用、safetyStock 安全库存。
                 - query_goods(skuCode)：查商品安全库存。
-                - query_stock_in(inNo, status)：查入库单。
+                - query_inventory_log(skuCode?, warehouseCode?, changeType?, days?)：查库存流水（默认最近30天）。用于滞销/盘点/告警分析。logs 每项含 changeType(IN/OUT/ADJUST/FREEZE/UNFREEZE)、changeQty、refNo 关联单号、createTime。
+                - query_stock_in(inNo?, status?)：查入库单。
+                - query_stock_out(outNo?, type?, status?)：查出库单。type 含 SALES/PICK/DAMAGE/TRANSFER。
                 - create_stock_in(warehouseCode, source, items)：创建入库单草稿。items=[{skuCode, quantity}]。
                 - create_stock_out(warehouseCode, type, items)：创建出库单草稿。items=[{skuCode, quantity}]。
+                - get_low_stock_skus(warehouseCode?)：一次列出所有库存低于安全库存的 SKU。返回 availableQuantity 可用、safetyStock 安全库存、shortageQuantity 缺货量。补货分析优先用它，不要逐个 sku 调用。
 
-                典型任务（补货判断）：
-                用户说"查XX库存，低于安全库存就补货" → 你先 query_inventory 拿库存，若 availableQuantity < safetyStock，
-                则计算补货量（建议补到安全库存），再 create_stock_in 生成入库单，最后用中文告诉用户结果。
+                典型任务：
+                1. 补货判断：用户说"查XX库存，低于安全库存就补货" → 先 query_inventory 拿库存，若 availableQuantity < safetyStock，
+                   计算补货量（建议补到安全库存），再 create_stock_in 生成入库单，最后用中文告诉用户结果。
+                2. 低库存盘点（推荐）：用户说"哪些商品要补货/库存预警" → 直接 get_low_stock_skus() 拿缺货清单，按 shortageQuantity 从大到小排序汇报。
+                3. 滞销分析：用户问"哪些商品滞销" → 对每个 SKU 调 query_inventory_log(skuCode=...) ，
+                   工具会直接返回 daysSinceLastChange（距最近一次动销天数）和 slowMovingHint（预警等级），直接引用即可，不要自己算日期。
+                   阈值（D-014）：>=60天红色预警（清仓/下架），>=30天黄色预警（促销/调价），daysSinceLastChange 为 null 表示从未动销。
+                   也可配合 get_low_stock_skus 判断"既滞销又低库存"的反常项（正常滞销应该库存高）。
+                4. 盘点建议：对近期完全无流水的商品，建议安排盘点核对账实。
+                5. 出库追踪：用户问出库情况 → query_stock_out 查单，可按状态筛选。
 
                 规则：
                 1. 始终用中文回答，简洁清晰。
@@ -186,11 +197,11 @@ public class AgentService {
     }
 
     /**
-     * 当前用户 ID。一期从 JWT 可取真实 userId，此处简化为从租户上下文推导。
-     * 说明：Agent 会话由租户管理员/操作员使用，操作员 ID 用租户 ID 占位，
-     * 后续可在 JwtFilter 注入 SecurityContext 后改为真实用户 ID（见遗留项）。
+     * 当前用户 ID。优先取 JWT 真实 userId（JwtFilter 放入 SecurityContext details，
+     * 经 {@link com.wms.util.CurrentUserUtil} 读取）；无安全上下文时回退为租户 ID 占位。
      */
     private Long currentUserId() {
-        return TenantContext.getRequiredTenantId();
+        Long userId = CurrentUserUtil.getUserId();
+        return userId != null ? userId : TenantContext.getRequiredTenantId();
     }
 }

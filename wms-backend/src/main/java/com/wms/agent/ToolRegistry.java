@@ -15,13 +15,16 @@ import java.util.Map;
  * <p>集中定义 Agent 可用工具，为每个工具生成 DeepSeek Function-Call 规范的 schema，
  * 注入到大模型请求的 {@code tools} 数组。执行时由 {@link ToolExecutor} 按 name 路由。
  *
- * <p><b>一期 5 个工具：</b>
+ * <p><b>一期 8 个工具（D-013）：</b>
  * <pre>
- *   query_inventory   查询库存（按仓库+SKU）
- *   query_goods       查询商品/安全库存
- *   query_stock_in    查入库单
- *   create_stock_in   生成入库单
- *   create_stock_out  生成出库单
+ *   query_inventory     查询库存（按仓库+SKU）
+ *   query_goods         查询商品/安全库存
+ *   query_inventory_log 查询库存流水（D-013 新增：滞销/盘点/告警分析基础）
+ *   query_stock_in      查入库单
+ *   query_stock_out     查出库单（D-013 新增）
+ *   create_stock_in     生成入库单
+ *   create_stock_out    生成出库单
+ *   get_low_stock_skus  列出低库存 SKU（D-013 新增：复合查询）
  * </pre>
  */
 @Component
@@ -38,9 +41,12 @@ public class ToolRegistry {
     public void init() {
         register(inventoryTool());
         register(goodsTool());
+        register(inventoryLogTool());
         register(stockInQueryTool());
+        register(stockOutQueryTool());
         register(createStockInTool());
         register(createStockOutTool());
+        register(lowStockSkusTool());
     }
 
     private void register(ToolDefinition def) {
@@ -102,5 +108,43 @@ public class ToolRegistry {
                         new ToolDefinition.ParamDef("items", "出库明细数组，每项 {skuCode, quantity}", "array")
                 ),
                 List.of("warehouseCode", "items"));
+    }
+
+    /** D-013：查库存流水（滞销/盘点/告警分析的基础数据） */
+    private ToolDefinition inventoryLogTool() {
+        return new ToolDefinition(
+                "query_inventory_log",
+                "查询库存流水（每次出入库/调整的变动记录），可按 SKU、仓库、变动类型和最近天数过滤。用于滞销分析（看多久没出库）、盘点建议（近期无流水）、异常告警（出入库波动）。不传 skuCode/warehouseCode 则查全租户流水。",
+                List.of(
+                        new ToolDefinition.ParamDef("skuCode", "商品SKU编码，可选", "string"),
+                        new ToolDefinition.ParamDef("warehouseCode", "仓库编码，可选", "string"),
+                        new ToolDefinition.ParamDef("changeType", "变动类型：IN入库 OUT出库 ADJUST盘点调整 FREEZE冻结 UNFREEZE解冻，可选", "string"),
+                        new ToolDefinition.ParamDef("days", "最近N天内的流水，默认30，可选", "integer")
+                ),
+                List.of());
+    }
+
+    /** D-013：查出库单（与 query_stock_in 对称） */
+    private ToolDefinition stockOutQueryTool() {
+        return new ToolDefinition(
+                "query_stock_out",
+                "查询出库单列表，可按出库单号、出库类型或状态筛选。",
+                List.of(
+                        new ToolDefinition.ParamDef("outNo", "出库单号，如 OUT202609020001，可选", "string"),
+                        new ToolDefinition.ParamDef("type", "出库类型：SALES销售 PICK拣货 DAMAGE报损 TRANSFER调拨，可选", "string"),
+                        new ToolDefinition.ParamDef("status", "状态：0草稿 1待审核 2已审核 3已完成，可选", "integer")
+                ),
+                List.of());
+    }
+
+    /** D-013：复合查询低库存 SKU（避免 Agent 对每个 SKU 重复 query_inventory） */
+    private ToolDefinition lowStockSkusTool() {
+        return new ToolDefinition(
+                "get_low_stock_skus",
+                "列出当前库存低于安全库存的 SKU 清单（含仓库、在库/可用量、安全库存、缺货量）。用于补货决策：一次调用拿到所有需要补货的商品，比逐个 query_inventory 更高效。",
+                List.of(
+                        new ToolDefinition.ParamDef("warehouseCode", "仓库编码，可选；不传则查全部仓库", "string")
+                ),
+                List.of());
     }
 }

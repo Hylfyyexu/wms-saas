@@ -1,6 +1,7 @@
 package com.wms.agent;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.wms.common.BizException;
@@ -10,21 +11,27 @@ import com.wms.dto.StockOutItemReq;
 import com.wms.dto.StockOutSaveReq;
 import com.wms.entity.Goods;
 import com.wms.entity.Inventory;
+import com.wms.entity.InventoryLog;
 import com.wms.entity.Location;
 import com.wms.entity.StockIn;
 import com.wms.entity.Warehouse;
 import com.wms.mapper.GoodsMapper;
+import com.wms.mapper.InventoryLogMapper;
 import com.wms.mapper.InventoryMapper;
 import com.wms.mapper.LocationMapper;
 import com.wms.mapper.WarehouseMapper;
 import com.wms.service.StockInService;
 import com.wms.service.StockOutService;
 import com.wms.tenant.TenantContext;
+import com.wms.util.CurrentUserUtil;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
+import org.springframework.util.StringUtils;
 
+import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -49,6 +56,7 @@ public class ToolExecutor {
     private final LocationMapper locationMapper;
     private final GoodsMapper goodsMapper;
     private final InventoryMapper inventoryMapper;
+    private final InventoryLogMapper inventoryLogMapper;
     private final StockInService stockInService;
     private final StockOutService stockOutService;
     private final ObjectMapper objectMapper;
@@ -68,12 +76,18 @@ public class ToolExecutor {
                     return queryInventory(args);
                 case "query_goods":
                     return queryGoods(args);
+                case "query_inventory_log":
+                    return queryInventoryLog(args);
                 case "query_stock_in":
                     return queryStockIn(args);
+                case "query_stock_out":
+                    return queryStockOut(args);
                 case "create_stock_in":
                     return createStockIn(args);
                 case "create_stock_out":
                     return createStockOut(args);
+                case "get_low_stock_skus":
+                    return getLowStockSkus(args);
                 default:
                     return ok("未知工具: " + toolName);
             }
@@ -163,6 +177,188 @@ public class ToolExecutor {
         // 通过既有 Service 分页查询，复用租户隔离
         var page = stockInService.page(1, 20, inNo, null, status);
         return ok(page);
+    }
+
+    /** D-013：查库存流水（滞销分析/盘点建议/异常告警的基础数据） */
+    private String queryInventoryLog(JsonNode args) {
+        Long tenantId = TenantContext.getRequiredTenantId();
+        String skuCode = text(args, "skuCode");
+        String warehouseCode = text(args, "warehouseCode");
+        String changeType = text(args, "changeType");
+        int days = args.has("days") && !args.get("days").isNull() ? args.get("days").asInt() : 30;
+        if (days <= 0) {
+            days = 30;
+        }
+
+        // 编码 → ID（可选过滤）
+        Long goodsId = null;
+        if (StringUtils.hasText(skuCode)) {
+            Goods g = goodsMapper.selectOne(new LambdaQueryWrapper<Goods>()
+                    .eq(Goods::getTenantId, tenantId).eq(Goods::getSkuCode, skuCode));
+            if (g == null) {
+                return ok("商品 " + skuCode + " 不存在");
+            }
+            goodsId = g.getId();
+        }
+        Long warehouseId = null;
+        if (StringUtils.hasText(warehouseCode)) {
+            Warehouse w = warehouseMapper.selectOne(new LambdaQueryWrapper<Warehouse>()
+                    .eq(Warehouse::getTenantId, tenantId).eq(Warehouse::getWarehouseCode, warehouseCode));
+            if (w == null) {
+                return ok("仓库 " + warehouseCode + " 不存在");
+            }
+            warehouseId = w.getId();
+        }
+
+        LambdaQueryWrapper<InventoryLog> wrapper = new LambdaQueryWrapper<InventoryLog>()
+                .eq(goodsId != null, InventoryLog::getGoodsId, goodsId)
+                .eq(warehouseId != null, InventoryLog::getWarehouseId, warehouseId)
+                .eq(StringUtils.hasText(changeType), InventoryLog::getChangeType, changeType)
+                .ge(InventoryLog::getCreateTime, LocalDateTime.now().minusDays(days))
+                .orderByDesc(InventoryLog::getCreateTime);
+        List<InventoryLog> logs = inventoryLogMapper.selectList(wrapper);
+        // 限制返回条数，防止消息过长
+        if (logs.size() > 50) {
+            logs = logs.subList(0, 50);
+        }
+
+        List<Map<String, Object>> items = new ArrayList<>();
+        for (InventoryLog lg : logs) {
+            Map<String, Object> m = new LinkedHashMap<>();
+            Goods g = lg.getGoodsId() != null ? goodsMapper.selectById(lg.getGoodsId()) : null;
+            Warehouse w = lg.getWarehouseId() != null ? warehouseMapper.selectById(lg.getWarehouseId()) : null;
+            Location l = lg.getLocationId() != null ? locationMapper.selectById(lg.getLocationId()) : null;
+            m.put("id", lg.getId());
+            m.put("skuCode", g != null ? g.getSkuCode() : lg.getGoodsId());
+            m.put("goodsName", g != null ? g.getName() : null);
+            m.put("warehouseCode", w != null ? w.getWarehouseCode() : lg.getWarehouseId());
+            m.put("locationCode", l != null ? l.getLocationCode() : null);
+            m.put("changeType", lg.getChangeType());
+            m.put("changeQty", lg.getChangeQty());
+            m.put("beforeQty", lg.getBeforeQty());
+            m.put("afterQty", lg.getAfterQty());
+            m.put("refNo", lg.getRefNo());
+            m.put("createTime", lg.getCreateTime() == null ? null : lg.getCreateTime().toString());
+            items.add(m);
+        }
+        // 结构恒定：无论有无数据都返回 logs 数组，方便大模型稳定解析
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("rangeDays", days);
+        data.put("count", items.size());
+
+        // 【D-014 滞销判定】指定 SKU 时附送"距最近一次动销的天数"，
+        // 让大模型不必自己算日期即可按阈值判断：连续30天无流水=黄、60天=红。
+        if (goodsId != null) {
+            var lastPage = inventoryLogMapper.selectPage(new Page<>(1, 1),
+                    new LambdaQueryWrapper<InventoryLog>()
+                            .eq(InventoryLog::getGoodsId, goodsId)
+                            .orderByDesc(InventoryLog::getCreateTime));
+            if (lastPage.getRecords().isEmpty()) {
+                data.put("daysSinceLastChange", null); // 从未动销（最严重的滞销信号）
+                data.put("slowMovingHint", "该商品从未产生库存流水，属极端滞销，建议清仓或下架");
+            } else {
+                long d = java.time.Duration.between(
+                        lastPage.getRecords().get(0).getCreateTime(), LocalDateTime.now()).toDays();
+                data.put("daysSinceLastChange", d);
+                if (d >= 60) {
+                    data.put("slowMovingHint", "红色预警：连续 " + d + " 天无动销，建议清仓/下架");
+                } else if (d >= 30) {
+                    data.put("slowMovingHint", "黄色预警：连续 " + d + " 天无动销，建议促销/调价");
+                }
+            }
+        }
+        if (items.isEmpty()) {
+            data.put("message", "最近 " + days + " 天无库存流水（该商品可能已长期无出入库，可据此判断滞销）");
+        }
+        data.put("logs", items);
+        return ok(data);
+    }
+
+    /** D-013：查出库单（与 query_stock_in 对称） */
+    private String queryStockOut(JsonNode args) {
+        String outNo = text(args, "outNo");
+        String type = text(args, "type");
+        Integer status = args.has("status") && !args.get("status").isNull() ? args.get("status").asInt() : null;
+        // 复用既有 Service 分页查询（租户隔离由拦截器完成）
+        var page = stockOutService.page(1, 20, outNo, type, status);
+        return ok(page);
+    }
+
+    /** D-013：低库存 SKU 清单（跨库位聚合：一个仓库 + 一个 SKU 为一行） */
+    private String getLowStockSkus(JsonNode args) {
+        Long tenantId = TenantContext.getRequiredTenantId();
+        String warehouseCode = text(args, "warehouseCode");
+
+        // 目标仓库（可选；不传则覆盖该租户全部仓库）
+        Long warehouseId = null;
+        if (StringUtils.hasText(warehouseCode)) {
+            Warehouse w = warehouseMapper.selectOne(new LambdaQueryWrapper<Warehouse>()
+                    .eq(Warehouse::getTenantId, tenantId).eq(Warehouse::getWarehouseCode, warehouseCode));
+            if (w == null) {
+                return ok("仓库 " + warehouseCode + " 不存在");
+            }
+            warehouseId = w.getId();
+        }
+
+        // 上架商品 + 该租户全部库存（拦截器自动拼 tenant_id），内存聚合 available = Σ(quantity - frozen)
+        List<Goods> goodsList = goodsMapper.selectList(new LambdaQueryWrapper<Goods>()
+                .eq(Goods::getTenantId, tenantId).eq(Goods::getStatus, 1));
+        List<Inventory> invs = inventoryMapper.selectList(new LambdaQueryWrapper<Inventory>()
+                .eq(warehouseId != null, Inventory::getWarehouseId, warehouseId));
+
+        Map<String, Integer> availableMap = new HashMap<>(); // key: warehouseId:goodsId
+        Map<String, Integer> quantityMap = new HashMap<>();
+        Map<String, Integer> frozenMap = new HashMap<>();
+        for (Inventory inv : invs) {
+            String key = inv.getWarehouseId() + ":" + inv.getGoodsId();
+            availableMap.merge(key, inv.getQuantity() - inv.getFrozenQuantity(), Integer::sum);
+            quantityMap.merge(key, inv.getQuantity(), Integer::sum);
+            frozenMap.merge(key, inv.getFrozenQuantity(), Integer::sum);
+        }
+
+        // 仓库列表（确定输出顺序与名称）
+        List<Warehouse> warehouses = warehouseMapper.selectList(new LambdaQueryWrapper<Warehouse>()
+                .eq(Warehouse::getTenantId, tenantId)
+                .eq(warehouseId != null, Warehouse::getId, warehouseId)
+                .orderByAsc(Warehouse::getId));
+
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (Warehouse w : warehouses) {
+            for (Goods g : goodsList) {
+                int safety = g.getSafetyStock() == null ? 0 : g.getSafetyStock();
+                String key = w.getId() + ":" + g.getId();
+                int available = availableMap.getOrDefault(key, 0);
+                if (available >= safety) {
+                    continue; // 不缺货
+                }
+                Map<String, Object> row = new LinkedHashMap<>();
+                row.put("warehouseCode", w.getWarehouseCode());
+                row.put("warehouseName", w.getName());
+                row.put("skuCode", g.getSkuCode());
+                row.put("goodsName", g.getName());
+                row.put("unit", g.getUnit());
+                row.put("quantity", quantityMap.getOrDefault(key, 0));
+                row.put("frozenQuantity", frozenMap.getOrDefault(key, 0));
+                row.put("availableQuantity", available);
+                row.put("safetyStock", safety);
+                row.put("shortageQuantity", safety - available);
+                rows.add(row);
+                if (rows.size() >= 50) {
+                    break; // 防消息过长
+                }
+            }
+            if (rows.size() >= 50) {
+                break;
+            }
+        }
+        // 结构恒定：无论有无缺货都返回 lowStockSkus 数组，方便大模型稳定解析
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("count", rows.size());
+        if (rows.isEmpty()) {
+            data.put("message", "当前无低库存商品，库存水位健康");
+        }
+        data.put("lowStockSkus", rows);
+        return ok(data);
     }
 
     /** 创建入库单（草稿） */
@@ -267,10 +463,13 @@ public class ToolExecutor {
     }
 
     private Long currentUserId() {
-        // 从 TenantContext 暂无 userId，先取租户管理员占位（一期 Agent 由租户管理员使用）
-        // 注：真正的当前用户 ID 在 JWT 里，后续可从 SecurityContext 取；此处用租户 ID 兼容现有调用
-        Long tenantId = TenantContext.getRequiredTenantId();
-        return tenantId;
+        // 优先取 JWT 真实用户 ID（JwtFilter 已放进 SecurityContext details）；
+        // 无安全上下文（内部任务/测试）时回退为租户 ID 占位。
+        Long userId = CurrentUserUtil.getUserId();
+        if (userId != null) {
+            return userId;
+        }
+        return TenantContext.getRequiredTenantId();
     }
 
     private String ok(Object data) {
