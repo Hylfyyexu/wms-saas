@@ -1,6 +1,7 @@
 package com.wms.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.wms.common.BizException;
@@ -119,6 +120,31 @@ public class TenantService {
     public void delete(Long id) {
         requireTenant(id);
         tenantMapper.deleteById(id);
+    }
+
+    /**
+     * D-005 定时任务核心：禁用所有「已启用但已过期」的租户
+     *
+     * <p>规则：status=1（启用）且 expire_time < 当前时间 的租户，统一置 status=0（停用）。
+     * 停用的租户其账号在 {@code AuthService.login} 按 tenant.status 拦截，无法登录——
+     * 与 STEP-19 的手动启停共用同一条"状态→登录"链路，无需重复实现鉴权。
+     *
+     * <p><b>为何直接批量 UPDATE 而非逐条改？</b>数据量小且是定时扫表，一条 SQL 更简洁；
+     * 日切幂等（已停用的不会被再次扫到）。返回受影响行数，便于调度器记日志。
+     *
+     * <p><b>隔离性：</b>tenant 表在租户拦截器白名单内（无 tenant_id 列），
+     * 这里操作的是平台维度的全部租户，天然不涉及行级隔离，安全。
+     *
+     * @return 被禁用的租户数量
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public int disableExpiredTenants() {
+        LambdaUpdateWrapper<Tenant> uw = new LambdaUpdateWrapper<Tenant>()
+                .eq(Tenant::getStatus, 1)
+                .lt(Tenant::getExpireTime, LocalDateTime.now());
+        Tenant upd = new Tenant();
+        upd.setStatus(0);
+        return tenantMapper.update(upd, uw);
     }
 
     /** 平台侧分页查询租户（keyword 匹配租户名/联系人） */
