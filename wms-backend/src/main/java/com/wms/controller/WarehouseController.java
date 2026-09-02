@@ -40,7 +40,7 @@ public class WarehouseController {
     }
 
     @Operation(summary = "删除仓库")
-    @DeleteMapping("/{id}")
+    @DeleteMapping("/{id:\\d+}")
     public Result<Void> delete(@PathVariable Long id) {
         warehouseService.delete(id);
         return Result.success();
@@ -54,7 +54,7 @@ public class WarehouseController {
     }
 
     @Operation(summary = "仓库详情")
-    @GetMapping("/{id}")
+    @GetMapping("/{id:\\d+}")
     public Result<Warehouse> get(@PathVariable Long id) {
         return Result.success(warehouseService.getById(id));
     }

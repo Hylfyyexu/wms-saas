@@ -47,7 +47,7 @@ public class WmsOrderController {
     }
 
     @Operation(summary = "订单详情（主单+明细）")
-    @GetMapping("/{id}")
+    @GetMapping("/{id:\\d+}")
     public Result<Map<String, Object>> detail(@PathVariable Long id) {
         return Result.success(wmsOrderService.detail(id));
     }

@@ -39,7 +39,7 @@ public class LocationController {
     }
 
     @Operation(summary = "删除库位")
-    @DeleteMapping("/{id}")
+    @DeleteMapping("/{id:\\d+}")
     public Result<Void> delete(@PathVariable Long id) {
         locationService.delete(id);
         return Result.success();
@@ -54,7 +54,7 @@ public class LocationController {
     }
 
     @Operation(summary = "库位详情")
-    @GetMapping("/{id}")
+    @GetMapping("/{id:\\d+}")
     public Result<Location> get(@PathVariable Long id) {
         return Result.success(locationService.getById(id));
     }

@@ -86,7 +86,7 @@ public class StocktakingController {
     }
 
     @Operation(summary = "盘点单详情（主单+明细）")
-    @GetMapping("/{id}")
+    @GetMapping("/{id:\\d+}")
     public Result<Map<String, Object>> detail(@PathVariable Long id) {
         return Result.success(stocktakingService.detail(id));
     }

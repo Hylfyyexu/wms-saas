@@ -6,6 +6,7 @@ import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 /**
  * 全局异常处理器
@@ -53,6 +54,17 @@ public class GlobalExceptionHandler {
         String msg = fe == null ? "参数校验失败" : fe.getField() + ": " + fe.getDefaultMessage();
         log.warn("参数绑定失败: {}", msg);
         return Result.error(400, msg);
+    }
+
+    /**
+     * 未知接口（路由不匹配、静态资源未找到）。Spring Boot 3.2+ 对无处理器的请求抛
+     * NoResourceFoundException，本质是 404。归一到 body.code=404，避免被兜底处理器
+     * 误判成 500 "系统繁忙"，让前端能正确区分「路径不存在」与「真实服务异常」。
+     */
+    @ExceptionHandler(NoResourceFoundException.class)
+    public Result<Void> handleNoResource(NoResourceFoundException e) {
+        log.warn("接口不存在: {}", e.getResourcePath());
+        return Result.error(404, "接口不存在");
     }
 
     /**

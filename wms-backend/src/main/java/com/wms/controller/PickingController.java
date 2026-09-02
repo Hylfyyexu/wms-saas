@@ -62,7 +62,7 @@ public class PickingController {
     }
 
     @Operation(summary = "拣货单详情（主单+明细）")
-    @GetMapping("/{id}")
+    @GetMapping("/{id:\\d+}")
     public Result<Map<String, Object>> detail(@PathVariable Long id) {
         return Result.success(pickingService.detail(id));
     }

@@ -37,7 +37,7 @@ public class GoodsController {
     }
 
     @Operation(summary = "删除SKU")
-    @DeleteMapping("/{id}")
+    @DeleteMapping("/{id:\\d+}")
     public Result<Void> delete(@PathVariable Long id) {
         goodsService.delete(id);
         return Result.success();
@@ -51,7 +51,7 @@ public class GoodsController {
     }
 
     @Operation(summary = "SKU详情")
-    @GetMapping("/{id}")
+    @GetMapping("/{id:\\d+}")
     public Result<Goods> get(@PathVariable Long id) {
         return Result.success(goodsService.getById(id));
     }
