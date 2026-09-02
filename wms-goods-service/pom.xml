@@ -79,6 +79,18 @@
             <scope>runtime</scope>
         </dependency>
 
+        <!-- ===== 分布式链路追踪（STEP-37）=====
+             actuator 提供 Observation 自动配置；tracing-bridge-brave 从入站 traceparent 头 join 同一条 trace，
+             并把 traceId/spanId 写进 MDC，日志 pattern 里的 %X{traceId} 才取得到值。 -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-actuator</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>io.micrometer</groupId>
+            <artifactId>micrometer-tracing-bridge-brave</artifactId>
+        </dependency>
+
         <!-- 接口文档 -->
         <dependency>
             <groupId>com.github.xiaoymin</groupId>

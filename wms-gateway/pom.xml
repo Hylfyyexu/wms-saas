@@ -53,6 +53,18 @@
             <scope>runtime</scope>
         </dependency>
 
+        <!-- ===== 分布式链路追踪（STEP-37）=====
+             tracing-bridge-brave 提供 brave.Tracer：TracePropagationGlobalFilter 用它开根/继承 traceId，
+             再把 W3C traceparent 头注入下游请求，让整条调用链共用同一个 traceId。 -->
+        <dependency>
+            <groupId>io.micrometer</groupId>
+            <artifactId>micrometer-tracing-bridge-brave</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-actuator</artifactId>
+        </dependency>
+
         <dependency>
             <groupId>org.projectlombok</groupId>
             <artifactId>lombok</artifactId>

@@ -73,4 +73,15 @@ logging:
     com.wms: debug
     org.springframework.security: info
   pattern:
-    console: '%d{yyyy-MM-dd HH:mm:ss.SSS} [%thread] %-5level %logger{36} - %msg%n'
+    # STEP-37：%X{traceId} / %X{spanId} 由 micrometer-tracing 写入 MDC，跨服务日志全靠它串联
+    console: '%d{yyyy-MM-dd HH:mm:ss.SSS} [%thread] %-5level [%X{traceId},%X{spanId}] %logger{36} - %msg%n'
+
+# ===== 监控与链路追踪（STEP-37）=====
+management:
+  tracing:
+    sampling:
+      probability: 1.0          # 开发环境 100% 采样便于验证；生产建议降到 0.1 减少开销
+  endpoints:
+    web:
+      exposure:
+        include: health,info

@@ -99,6 +99,22 @@
             <scope>runtime</scope>
         </dependency>
 
+        <!-- ===== 分布式链路追踪（STEP-37）=====
+             actuator 提供 Observation 自动配置；tracing-bridge-brave 生成真正的 traceId/spanId 并写入 MDC；
+             feign-micrometer 让 Feign 出站调用自动注入 traceparent 头，下游服务 join 同一条 trace。 -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-actuator</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>io.micrometer</groupId>
+            <artifactId>micrometer-tracing-bridge-brave</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>io.github.openfeign</groupId>
+            <artifactId>feign-micrometer</artifactId>
+        </dependency>
+
         <!-- 接口文档 -->
         <dependency>
             <groupId>com.github.xiaoymin</groupId>

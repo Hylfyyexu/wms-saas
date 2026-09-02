@@ -67,4 +67,15 @@ logging:
     org.springframework.cloud.gateway: debug
     com.wms: debug
   pattern:
-    console: '%d{yyyy-MM-dd HH:mm:ss.SSS} [%thread] %-5level %logger{36} - %msg%n'
+    # STEP-37：%X{traceId} / %X{spanId} 由 TracePropagationGlobalFilter 写入 MDC
+    console: '%d{yyyy-MM-dd HH:mm:ss.SSS} [%thread] %-5level [%X{traceId},%X{spanId}] %logger{36} - %msg%n'
+
+# ===== 监控与链路追踪（STEP-37）=====
+management:
+  tracing:
+    sampling:
+      probability: 1.0          # 开发环境 100% 采样；生产建议 0.1
+  endpoints:
+    web:
+      exposure:
+        include: health,info,gateway
