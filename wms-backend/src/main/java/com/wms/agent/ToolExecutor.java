@@ -15,11 +15,14 @@ import com.wms.entity.InventoryLog;
 import com.wms.entity.Location;
 import com.wms.entity.StockIn;
 import com.wms.entity.Warehouse;
+import com.wms.entity.WmsOrder;
 import com.wms.mapper.GoodsMapper;
 import com.wms.mapper.InventoryLogMapper;
 import com.wms.mapper.InventoryMapper;
 import com.wms.mapper.LocationMapper;
 import com.wms.mapper.WarehouseMapper;
+import com.wms.mapper.WmsOrderMapper;
+import com.wms.service.StatisticsService;
 import com.wms.service.StockInService;
 import com.wms.service.StockOutService;
 import com.wms.tenant.TenantContext;
@@ -29,11 +32,13 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.stream.Collectors;
 import java.util.Map;
 
 /**
@@ -59,6 +64,8 @@ public class ToolExecutor {
     private final InventoryLogMapper inventoryLogMapper;
     private final StockInService stockInService;
     private final StockOutService stockOutService;
+    private final StatisticsService statisticsService;
+    private final WmsOrderMapper wmsOrderMapper;
     private final ObjectMapper objectMapper;
 
     /**
@@ -88,6 +95,13 @@ public class ToolExecutor {
                     return createStockOut(args);
                 case "get_low_stock_skus":
                     return getLowStockSkus(args);
+                // ===== STEP-19 Agent 增强 =====
+                case "generate_bi_report":
+                    return generateBiReport(args);
+                case "forecast_sales":
+                    return forecastSales(args);
+                case "search_knowledge":
+                    return searchKnowledge(args);
                 default:
                     return ok("未知工具: " + toolName);
             }
@@ -455,6 +469,177 @@ public class ToolExecutor {
         return ok(data);
     }
 
+    // ==================== STEP-19 Agent 增强工具 ====================
+
+    /**
+     * STEP-19 · 报表自然语言生成：复用 StatisticsService 的 6 个聚合，
+     * 产出结构化「库存健康度 + 补货/滞销建议」，供大模型直接转述成中文报告。
+     */
+    private String generateBiReport(JsonNode args) {
+        Long tenantId = TenantContext.getRequiredTenantId();
+        Map<String, Object> ov = statisticsService.overview();
+        List<Map<String, Object>> ws = statisticsService.warehouseStock();
+        List<Map<String, Object>> slow = statisticsService.slowMoving(10);
+        Map<String, Object> mr = statisticsService.movingRate(30);
+        List<Map<String, Object>> ls = statisticsService.lowStock();
+
+        // 补货建议：缺货量最大的前 3 条
+        List<Map<String, Object>> topShort = ls.stream()
+                .sorted((a, b) -> num(b.get("shortageQuantity")) - num(a.get("shortageQuantity")))
+                .limit(3).collect(Collectors.toList());
+        // 滞销预警：warning=red 的前 3 条
+        List<Map<String, Object>> redSlow = slow.stream()
+                .filter(r -> "red".equals(r.get("warning"))).limit(3).collect(Collectors.toList());
+
+        List<Map<String, Object>> suggestions = new ArrayList<>();
+        for (Map<String, Object> r : topShort) {
+            suggestions.add(Map.of("type", "补货", "priority", "高",
+                    "text", String.format("%s 的 %s 缺货 %d 件（安全库存 %d），建议尽快补货入库",
+                            r.get("warehouseName"), r.get("goodsName"), num(r.get("shortageQuantity")), num(r.get("safetyStock")))));
+        }
+        for (Map<String, Object> r : redSlow) {
+            String days = r.get("lastChangeDays") == null ? "从未动销" : (r.get("lastChangeDays") + "天");
+            suggestions.add(Map.of("type", "滞销预警", "priority", "中",
+                    "text", String.format("%s 已 %s 无动销，建议清仓/下架或促销", r.get("goodsName"), days)));
+        }
+        double rate = ((Number) mr.get("rate")).doubleValue();
+        String healthText = rate >= 60 ? "库存周转健康" : rate >= 30 ? "周转一般，可优化" : "周转偏慢，需提振销售";
+        suggestions.add(Map.of("type", "动销率", "priority", "低",
+                "text", String.format("近30天动销率 %.1f%%（动销 %d / 上架 %d SKU），%s",
+                        rate, num(mr.get("movingSku")), num(mr.get("totalSku")), healthText)));
+
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("kpis", ov);
+        data.put("warehouseStock", ws);
+        data.put("slowMovingTop", slow.stream().limit(5).collect(Collectors.toList()));
+        data.put("movingRate", mr);
+        data.put("lowStockTop", topShort);
+        data.put("suggestions", suggestions);
+        return ok(data);
+    }
+
+    /**
+     * STEP-19 · 销量预测：从 inventory_log 的 OUT 流水按 SKU 做轻量时序。
+     * 预测 = 历史日均 × 7；趋势 = 近7天日均 vs 前序同期日均（up/down/flat）。
+     */
+    private String forecastSales(JsonNode args) {
+        Long tenantId = TenantContext.getRequiredTenantId();
+        int days = args.has("days") && !args.get("days").isNull() ? args.get("days").asInt() : 30;
+        int topN = args.has("topN") && !args.get("topN").isNull() ? args.get("topN").asInt() : 10;
+        if (days <= 0) days = 30;
+        if (topN <= 0) topN = 10;
+
+        List<InventoryLog> logs = inventoryLogMapper.selectList(new LambdaQueryWrapper<InventoryLog>()
+                .eq(InventoryLog::getTenantId, tenantId)
+                .eq(InventoryLog::getChangeType, "OUT")
+                .ge(InventoryLog::getCreateTime, LocalDateTime.now().minusDays(days)));
+
+        // 按商品聚合：每日出库量 + 总出库
+        Map<Long, Map<LocalDate, Integer>> byGoods = new LinkedHashMap<>();
+        Map<Long, Integer> totalOut = new LinkedHashMap<>();
+        for (InventoryLog lg : logs) {
+            if (lg.getGoodsId() == null || lg.getCreateTime() == null) continue;
+            LocalDate d = lg.getCreateTime().toLocalDate();
+            int q = Math.abs(nullToZero(lg.getChangeQty()));
+            byGoods.computeIfAbsent(lg.getGoodsId(), k -> new LinkedHashMap<>()).merge(d, q, Integer::sum);
+            totalOut.merge(lg.getGoodsId(), q, Integer::sum);
+        }
+
+        Map<Long, Goods> goodsMap = goodsMapper.selectList(new LambdaQueryWrapper<Goods>().eq(Goods::getTenantId, tenantId))
+                .stream().collect(Collectors.toMap(Goods::getId, g -> g));
+
+        LocalDate today = LocalDate.now();
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (Map.Entry<Long, Integer> e : totalOut.entrySet()) {
+            Goods g = goodsMap.get(e.getKey());
+            if (g == null) continue;
+            Map<LocalDate, Integer> series = byGoods.get(e.getKey());
+            double avgDaily = e.getValue() * 1.0 / days;
+            double recent = avgOf(series, today.minusDays(6), today);
+            double prev = avgOf(series, today.minusDays(days - 1), today.minusDays(7));
+            String trend = "flat";
+            if (recent > prev * 1.1) trend = "up";
+            else if (recent < prev * 0.9) trend = "down";
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("skuCode", g.getSkuCode());
+            row.put("goodsName", g.getName());
+            row.put("totalOut", e.getValue());
+            row.put("avgDailyOut", Math.round(avgDaily * 10.0) / 10.0);
+            row.put("predictedNext7", (int) Math.round(avgDaily * 7));
+            row.put("trend", trend);
+            rows.add(row);
+        }
+        rows.sort((a, b) -> num(b.get("totalOut")) - num(a.get("totalOut")));
+        if (rows.size() > topN) rows = rows.subList(0, topN);
+
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("days", days);
+        data.put("forecastWindowDays", 7);
+        data.put("method", "历史日均 × 7（近7天日均 vs 前序同期日均判趋势）");
+        data.put("items", rows);
+        return ok(data);
+    }
+
+    /**
+     * STEP-19 · RAG 客服轻量检索：按关键词检索商品/订单，作为大模型回答的 grounding 上下文。
+     * 不走向量库，直接用 DB LIKE（租户隔离由拦截器自动处理）。
+     */
+    private String searchKnowledge(JsonNode args) {
+        Long tenantId = TenantContext.getRequiredTenantId();
+        String kw = text(args, "keyword");
+        if (kw == null || kw.isBlank()) {
+            return ok("参数不完整：需要 keyword");
+        }
+        List<Goods> goods = goodsMapper.selectList(new LambdaQueryWrapper<Goods>()
+                .eq(Goods::getTenantId, tenantId)
+                .and(g -> g.like(Goods::getName, kw).or().like(Goods::getSkuCode, kw)));
+        List<WmsOrder> orders = wmsOrderMapper.selectList(new LambdaQueryWrapper<WmsOrder>()
+                .eq(WmsOrder::getTenantId, tenantId)
+                .and(g -> g.like(WmsOrder::getBuyerName, kw).or().like(WmsOrder::getOrderNo, kw)
+                        .or().like(WmsOrder::getAddress, kw).or().like(WmsOrder::getRemark, kw)));
+
+        List<Map<String, Object>> gList = new ArrayList<>();
+        for (Goods g : goods) {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("skuCode", g.getSkuCode());
+            m.put("name", g.getName());
+            m.put("safetyStock", nullToZero(g.getSafetyStock()));
+            m.put("status", g.getStatus());
+            gList.add(m);
+        }
+        List<Map<String, Object>> oList = new ArrayList<>();
+        for (WmsOrder o : orders.stream().limit(20).collect(Collectors.toList())) {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("orderNo", o.getOrderNo());
+            m.put("buyerName", o.getBuyerName());
+            m.put("status", o.getStatus());
+            m.put("platform", o.getPlatform());
+            oList.add(m);
+        }
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("keyword", kw);
+        data.put("goodsCount", gList.size());
+        data.put("orderCount", oList.size());
+        data.put("goods", gList);
+        data.put("orders", oList);
+        return ok(data);
+    }
+
+    /** 区间日均出库量（含区间内无流水的 0 天） */
+    private double avgOf(Map<LocalDate, Integer> series, LocalDate from, LocalDate to) {
+        if (from.isAfter(to)) return 0;
+        long span = to.toEpochDay() - from.toEpochDay() + 1;
+        int sum = 0;
+        for (long i = 0; i < span; i++) {
+            sum += series.getOrDefault(from.plusDays(i), 0);
+        }
+        return sum * 1.0 / span;
+    }
+
+    private int num(Object v) {
+        return v == null ? 0 : ((Number) v).intValue();
+    }
+
     // ==================== 工具方法 ====================
 
     private String text(JsonNode node, String field) {
@@ -478,5 +663,9 @@ public class ToolExecutor {
         } catch (Exception e) {
             return "{\"success\":true,\"data\":null}";
         }
+    }
+
+    private int nullToZero(Integer v) {
+        return v == null ? 0 : v;
     }
 }

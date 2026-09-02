@@ -47,6 +47,10 @@ public class ToolRegistry {
         register(createStockInTool());
         register(createStockOutTool());
         register(lowStockSkusTool());
+        // STEP-19 Agent 增强
+        register(biReportTool());
+        register(forecastSalesTool());
+        register(searchKnowledgeTool());
     }
 
     private void register(ToolDefinition def) {
@@ -146,5 +150,37 @@ public class ToolRegistry {
                         new ToolDefinition.ParamDef("warehouseCode", "仓库编码，可选；不传则查全部仓库", "string")
                 ),
                 List.of());
+    }
+
+    /** STEP-19：报表自然语言生成（复用服务端统计聚合） */
+    private ToolDefinition biReportTool() {
+        return new ToolDefinition(
+                "generate_bi_report",
+                "生成一份结构化的库存运营分析报告（BI 大屏数据汇总）：含总览 KPI、各仓库库存、滞销 TOP、动销率、低库存预警 TOP，以及补货/滞销建议清单。用户问'给我一份库存报告/分析一下仓库运营情况/有哪些要处理的'时优先调用，返回结构化数据供你转述成中文报告。",
+                List.of(),
+                List.of());
+    }
+
+    /** STEP-19：销量预测（基于出库流水时序） */
+    private ToolDefinition forecastSalesTool() {
+        return new ToolDefinition(
+                "forecast_sales",
+                "基于最近 N 天的出库流水（inventory_log 的 OUT）按 SKU 做轻量销量预测：返回每个有出库商品的历史日均出库、未来 7 天预测出库量、以及趋势（up 上升/down 下降/flat 持平）。用户问'哪些商品好卖/未来一周要备多少货/销量预测'时调用。",
+                List.of(
+                        new ToolDefinition.ParamDef("days", "历史统计窗口天数，默认30，可选", "integer"),
+                        new ToolDefinition.ParamDef("topN", "返回销量最高的前 N 个商品，默认10，可选", "integer")
+                ),
+                List.of());
+    }
+
+    /** STEP-19：RAG 客服知识检索（商品/订单） */
+    private ToolDefinition searchKnowledgeTool() {
+        return new ToolDefinition(
+                "search_knowledge",
+                "按关键词检索本租户的商品（名称/SKU）与订单（买家/单号/地址/备注），返回命中的商品与订单列表，作为回答的知识依据。用户问某个具体商品或某个买家/订单时调用，先检索再基于检索结果回答，不要凭空编造。",
+                List.of(
+                        new ToolDefinition.ParamDef("keyword", "检索关键词，如商品名、SKU、买家姓名、订单号", "string")
+                ),
+                List.of("keyword"));
     }
 }

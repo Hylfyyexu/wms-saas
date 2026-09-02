@@ -130,6 +130,9 @@ public class AgentService {
                 - create_stock_in(warehouseCode, source, items)：创建入库单草稿。items=[{skuCode, quantity}]。
                 - create_stock_out(warehouseCode, type, items)：创建出库单草稿。items=[{skuCode, quantity}]。
                 - get_low_stock_skus(warehouseCode?)：一次列出所有库存低于安全库存的 SKU。返回 availableQuantity 可用、safetyStock 安全库存、shortageQuantity 缺货量。补货分析优先用它，不要逐个 sku 调用。
+                - generate_bi_report()：生成结构化库存运营分析报告（KPI/各仓库存/滞销TOP/动销率/低库存预警 + 补货滞销建议）。用户要"库存报告/运营分析"时优先用。
+                - forecast_sales(days?, topN?)：基于出库流水做销量预测，返回各商品的日均出库、未来7天预测量 predictedNext7、趋势 trend(up上升/down下降/flat持平)。用户问"哪些好卖/备多少货"时用。
+                - search_knowledge(keyword)：按关键词检索本租户的商品（名称/SKU）与订单（买家/单号/地址/备注），返回命中列表作为回答依据。用户问具体商品或买家订单时先检索再答。
 
                 典型任务：
                 1. 补货判断：用户说"查XX库存，低于安全库存就补货" → 先 query_inventory 拿库存，若 availableQuantity < safetyStock，
@@ -141,6 +144,9 @@ public class AgentService {
                    也可配合 get_low_stock_skus 判断"既滞销又低库存"的反常项（正常滞销应该库存高）。
                 4. 盘点建议：对近期完全无流水的商品，建议安排盘点核对账实。
                 5. 出库追踪：用户问出库情况 → query_stock_out 查单，可按状态筛选。
+                6. 报表生成：用户说"给我一份库存报告/分析一下仓库运营" → generate_bi_report() 拿到结构化数据，转述成中文报告（含 KPI、各仓库存、滞销与低库存预警、补货建议），用具体数字说话。
+                7. 销量预测：用户问"哪些商品好卖、下周备多少货" → forecast_sales(days=30) 拿到预测，按 predictedNext7 从大到小汇报备货量，并点出 trend=up 的爆品、trend=down 的需关注项。
+                8. 知识检索：用户问某个具体商品或买家订单 → search_knowledge(keyword) 检索，基于返回的商品/订单列表回答；检索不到就如实说"未找到"，不要编造。
 
                 规则：
                 1. 始终用中文回答，简洁清晰。
