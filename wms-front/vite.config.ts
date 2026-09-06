@@ -30,11 +30,6 @@ export default defineConfig({
       }
     }
   },
-  optimizeDeps: {
-    // 临时：本机 node 被注入"批量删除确认"钩子，Vite 预构建清理 .vite/deps(>50文件) 会崩。
-    // 禁用预构建后 Vite 直接 serve node_modules 依赖，不再触碰 .vite 缓存目录。
-    disabled: true
-  },
   server: {
     port: 5173,
     proxy: {

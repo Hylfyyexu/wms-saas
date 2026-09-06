@@ -43,16 +43,15 @@
           </el-breadcrumb>
         </div>
         <div class="topbar-right">
-          <el-tooltip content="搜索 (⌘K)" placement="bottom">
-            <div class="search-box" @click="focusSearch">
+          <el-tooltip content="搜索 (⌘K / Ctrl+K)" placement="bottom">
+            <div class="search-box" @click="searchVisible = true">
               <el-icon><Search /></el-icon>
               <span>搜索功能</span>
               <kbd>⌘K</kbd>
             </div>
           </el-tooltip>
-          <el-badge :value="3" class="notify-badge">
-            <el-icon class="icon-btn"><Bell /></el-icon>
-          </el-badge>
+          <!-- 通知中心：真实未读红点 + 下拉面板 -->
+          <NotificationCenter />
           <el-dropdown @command="onUserCmd">
             <div class="user-chip">
               <div class="avatar">{{ avatarChar }}</div>
@@ -80,19 +79,27 @@
         </router-view>
       </main>
     </div>
+
+    <!-- 全局搜索命令面板（⌘K / Ctrl+K 唤起） -->
+    <SearchPalette v-if="searchVisible" @close="searchVisible = false" />
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, computed } from 'vue'
+import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
 import { useUserStore, ROLE_LABEL } from '@/stores/user'
+import { useNotificationStore } from '@/stores/notification'
+import NotificationCenter from '@/components/NotificationCenter.vue'
+import SearchPalette from '@/components/SearchPalette.vue'
 
 const route = useRoute()
 const router = useRouter()
 const userStore = useUserStore()
+const notificationStore = useNotificationStore()
 const collapsed = ref(false)
+// 全局搜索面板可见性
+const searchVisible = ref(false)
 
 interface MenuItem {
   path: string
@@ -152,15 +159,31 @@ const roleLabel = computed(() =>
 function go(path: string) {
   router.push(path)
 }
-function focusSearch() {
-  ElMessage.info('全局搜索开发中')
-}
 function onUserCmd(cmd: string) {
   if (cmd === 'logout') {
     userStore.logout()
     router.push('/login')
   }
 }
+
+// 全局快捷键：⌘K（mac）/ Ctrl+K（win）唤起搜索面板
+function onKeydown(e: KeyboardEvent) {
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+    e.preventDefault()
+    searchVisible.value = true
+  }
+}
+let pollTimer: number | undefined
+onMounted(() => {
+  // 进入系统即拉一次未读红点，并每 30s 轮询保持「实时」
+  notificationStore.fetchUnread()
+  window.addEventListener('keydown', onKeydown)
+  pollTimer = window.setInterval(() => notificationStore.fetchUnread(), 30000)
+})
+onUnmounted(() => {
+  window.removeEventListener('keydown', onKeydown)
+  if (pollTimer) clearInterval(pollTimer)
+})
 </script>
 
 <style scoped lang="scss">

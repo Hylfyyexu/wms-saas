@@ -3,9 +3,9 @@
 -- 版本: v1.0  |  日期: 2026-09-01  |  对应 STEP-02
 -- 数据库: MySQL 9.4  |  字符集: utf8mb4
 --
--- 表数量: 共 20 张
+-- 表数量: 共 21 张
 --   平台表 4 张 (sys_role / sys_user / tenant / tenant_package) —— 不带 tenant_id
---   业务表 16 张 —— 全部带 tenant_id
+--   业务表 17 张 —— 全部带 tenant_id（含 notification 通知表）
 --
 -- 设计要点:
 --   1. 不用物理外键。用逻辑外键 + 注释标明关系。
@@ -514,9 +514,34 @@ CREATE TABLE `agent_chat_record` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='Agent会话记录表，Redis存热数据，本表存全量';
 
 
+-- ----------------------------------------------------------------------------
+-- 21. notification 通知表
+-- 说明: 用户维度的消息中心。tenant_id 走租户隔离，user_id 定位收件人。
+--       同一个租户内不同账号看到各自的通知（如仓库管理员看到入库完成提醒）。
+-- ----------------------------------------------------------------------------
+DROP TABLE IF EXISTS `notification`;
+CREATE TABLE `notification` (
+    `id`         BIGINT      NOT NULL COMMENT '主键，雪花ID',
+    `tenant_id`  BIGINT      NOT NULL COMMENT '租户ID',
+    `user_id`    BIGINT      NOT NULL COMMENT '收件人用户ID，逻辑外键 -> sys_user.id',
+    `type`       VARCHAR(32) NOT NULL DEFAULT 'SYSTEM' COMMENT '类型: SYSTEM系统 / STOCK_IN入库 / STOCK_OUT出库 / LOW_STOCK库存预警 / PICKING拣货',
+    `title`      VARCHAR(128) NOT NULL COMMENT '通知标题',
+    `content`    VARCHAR(512)          COMMENT '通知正文',
+    `ref_type`   VARCHAR(32)           COMMENT '关联业务类型: WAREHOUSE/GOODS/INVENTORY/ORDER 等，点击跳转用',
+    `ref_id`     BIGINT                COMMENT '关联业务ID',
+    `is_read`    TINYINT     NOT NULL DEFAULT 0 COMMENT '是否已读: 0未读 1已读',
+    `is_deleted` TINYINT     NOT NULL DEFAULT 0 COMMENT '逻辑删除',
+    `create_time` DATETIME   NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `update_time` DATETIME   NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    KEY `idx_tenant_user_read` (`tenant_id`, `user_id`, `is_read`) COMMENT '消息中心列表/未读计数复合索引',
+    KEY `idx_tenant_id` (`tenant_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='通知表，用户维度消息中心';
+
+
 SET FOREIGN_KEY_CHECKS = 1;
 
 -- ============================================================================
--- 建表完成。共 20 张表。
+-- 建表完成。共 21 张表。
 -- 下一步: 执行 02-seed.sql 灌入种子数据
 -- ============================================================================
