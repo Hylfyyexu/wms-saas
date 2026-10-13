@@ -40,3 +40,9 @@ Thumbs.db
 # ===== Vite 依赖预构建缓存 & 临时文件 =====
 node_modules/.vite/
 vite.config.ts.timestamp-*.mjs
+
+# ===== W4 压测产物（临时，不入库）=====
+# token.txt 是本地生成的 JWT（含签名），每次跑压测重新生成即可
+benchmark/token.txt
+benchmark/out/
+benchmark/*.log

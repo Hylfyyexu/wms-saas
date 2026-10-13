@@ -57,6 +57,9 @@ import java.util.Map;
 @RequiredArgsConstructor
 public class ToolExecutor {
 
+    /** 批量查询分片大小（W4） */
+    private static final int BATCH_SIZE = 500;
+
     private final WarehouseMapper warehouseMapper;
     private final LocationMapper locationMapper;
     private final GoodsMapper goodsMapper;
@@ -315,12 +318,16 @@ public class ToolExecutor {
                 .eq(Inventory::getTenantId, tenantId)
                 .eq(Inventory::getWarehouseId, wh.getId())
                 .eq(Inventory::getGoodsId, goods.getId()));
+        // W4 消除 N+1：一次批量取回所有相关库位，而不是在循环里逐个 selectById
+        Map<Long, Location> locationMap = batchLoad(
+                locationMapper, list.stream().map(Inventory::getLocationId));
+
         int totalQty = 0, totalFrozen = 0;
         List<Map<String, Object>> locations = new ArrayList<>();
         for (Inventory inv : list) {
             totalQty += inv.getQuantity();
             totalFrozen += inv.getFrozenQuantity();
-            Location loc = locationMapper.selectById(inv.getLocationId());
+            Location loc = locationMap.get(inv.getLocationId());
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("locationCode", loc == null ? String.valueOf(inv.getLocationId()) : loc.getLocationCode());
             m.put("quantity", inv.getQuantity());
@@ -412,12 +419,18 @@ public class ToolExecutor {
             logs = logs.subList(0, 50);
         }
 
+        // W4 消除 N+1：原实现在循环里对每条流水各查商品/仓库/库位（最多 3×50 次查询），
+        // 现改为按 ID 批量预取 + 内存组装，固定为 3 次查询。
+        Map<Long, Goods> goodsMap2 = batchLoad(goodsMapper, logs.stream().map(InventoryLog::getGoodsId));
+        Map<Long, Warehouse> whMap = batchLoad(warehouseMapper, logs.stream().map(InventoryLog::getWarehouseId));
+        Map<Long, Location> locMap = batchLoad(locationMapper, logs.stream().map(InventoryLog::getLocationId));
+
         List<Map<String, Object>> items = new ArrayList<>();
         for (InventoryLog lg : logs) {
             Map<String, Object> m = new LinkedHashMap<>();
-            Goods g = lg.getGoodsId() != null ? goodsMapper.selectById(lg.getGoodsId()) : null;
-            Warehouse w = lg.getWarehouseId() != null ? warehouseMapper.selectById(lg.getWarehouseId()) : null;
-            Location l = lg.getLocationId() != null ? locationMapper.selectById(lg.getLocationId()) : null;
+            Goods g = goodsMap2.get(lg.getGoodsId());
+            Warehouse w = whMap.get(lg.getWarehouseId());
+            Location l = locMap.get(lg.getLocationId());
             m.put("id", lg.getId());
             m.put("skuCode", g != null ? g.getSkuCode() : lg.getGoodsId());
             m.put("goodsName", g != null ? g.getName() : null);
@@ -817,6 +830,54 @@ public class ToolExecutor {
     }
 
     // ==================== 工具方法 ====================
+
+    /**
+     * 批量按 ID 预取实体（W4 消除 N+1）。
+     *
+     * <p>要点：过滤 null 与重复 ID；ID 集合为空时**不发起查询**（批量化的关键收益）；
+     * 按 {@value #BATCH_SIZE} 分片，避免单次 IN 过长撑爆 SQL 并让索引失效。
+     */
+    private <T> Map<Long, T> batchLoad(com.baomidou.mybatisplus.core.mapper.BaseMapper<T> mapper,
+                                       java.util.stream.Stream<Long> idStream) {
+        java.util.Set<Long> ids = idStream
+                .filter(java.util.Objects::nonNull)
+                .collect(Collectors.toSet());
+        if (ids.isEmpty()) {
+            return Map.of();
+        }
+        Map<Long, T> map = new HashMap<>(ids.size());
+        List<Long> all = new ArrayList<>(ids);
+        for (int i = 0; i < all.size(); i += BATCH_SIZE) {
+            List<Long> chunk = all.subList(i, Math.min(i + BATCH_SIZE, all.size()));
+            for (T entity : mapper.selectBatchIds(chunk)) {
+                Long id = extractId(entity);
+                if (id != null) {
+                    map.put(id, entity);
+                }
+            }
+        }
+        return map;
+    }
+
+    /** 用 MyBatis-Plus 的 TableInfo 反射取主键，避免为每个实体类写一遍 */
+    private <T> Long extractId(T entity) {
+        if (entity == null) {
+            return null;
+        }
+        try {
+            var tableInfo = com.baomidou.mybatisplus.core.metadata.TableInfoHelper
+                    .getTableInfo(entity.getClass());
+            if (tableInfo != null && tableInfo.getKeyProperty() != null) {
+                var field = entity.getClass().getDeclaredField(tableInfo.getKeyProperty());
+                field.setAccessible(true);
+                Object v = field.get(entity);
+                return v instanceof Long l ? l : (v instanceof Number n ? n.longValue() : null);
+            }
+        } catch (Exception e) {
+            log.warn("[tool] 提取主键失败 {}", entity.getClass().getSimpleName());
+        }
+        return null;
+    }
 
     private String text(JsonNode node, String field) {
         JsonNode v = node.get(field);

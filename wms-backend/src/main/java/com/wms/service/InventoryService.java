@@ -50,6 +50,9 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 public class InventoryService {
 
+    /** 批量查询分片大小：单次 IN 的 ID 太多会撑爆 SQL 长度并让索引失效 */
+    private static final int BATCH_SIZE = 500;
+
     private final InventoryMapper inventoryMapper;
     private final InventoryLogMapper inventoryLogMapper;
     private final GoodsMapper goodsMapper;
@@ -312,6 +315,59 @@ public class InventoryService {
     // ==================== 内部方法 ====================
 
     /**
+     * 批量按 ID 预取实体，返回 id → 实体的 Map（W4 消除 N+1 用）。
+     *
+     * <p>要点：
+     * <ul>
+     *   <li>过滤掉 null 与重复 ID，避免 {@code selectBatchIds} 拼出非法 SQL 或重复结果；</li>
+     *   <li>ID 集合为空时直接返回空 Map，**不发起查询**（这是批量化的关键收益）；</li>
+     *   <li>分片查询：单次 IN 的 ID 过多会撑爆 SQL 长度并让索引失效，
+     *       按 {@value #BATCH_SIZE} 一批拆开。</li>
+     * </ul>
+     */
+    private <T> Map<Long, T> loadByIds(com.baomidou.mybatisplus.core.mapper.BaseMapper<T> mapper,
+                                       java.util.stream.Stream<Long> idStream) {
+        java.util.Set<Long> ids = idStream
+                .filter(java.util.Objects::nonNull)
+                .collect(java.util.stream.Collectors.toSet());
+        if (ids.isEmpty()) {
+            return java.util.Collections.emptyMap();
+        }
+        Map<Long, T> map = new HashMap<>(ids.size());
+        List<Long> all = new ArrayList<>(ids);
+        for (int i = 0; i < all.size(); i += BATCH_SIZE) {
+            List<Long> chunk = all.subList(i, Math.min(i + BATCH_SIZE, all.size()));
+            for (T entity : mapper.selectBatchIds(chunk)) {
+                Long id = extractId(entity);
+                if (id != null) {
+                    map.put(id, entity);
+                }
+            }
+        }
+        return map;
+    }
+
+    /** 从实体上取主键 ID（用 MyBatis-Plus 的 TableInfo 反射，避免为每个实体写一遍） */
+    private <T> Long extractId(T entity) {
+        if (entity == null) {
+            return null;
+        }
+        try {
+            var tableInfo = com.baomidou.mybatisplus.core.metadata.TableInfoHelper
+                    .getTableInfo(entity.getClass());
+            if (tableInfo != null && tableInfo.getKeyProperty() != null) {
+                var field = entity.getClass().getDeclaredField(tableInfo.getKeyProperty());
+                field.setAccessible(true);
+                Object v = field.get(entity);
+                return v instanceof Long l ? l : (v instanceof Number n ? n.longValue() : null);
+            }
+        } catch (Exception e) {
+            log.warn("[inventory] 提取实体主键失败 {}: {}", entity.getClass().getSimpleName(), e.getMessage());
+        }
+        return null;
+    }
+
+    /**
      * 定位库存记录，不存在则创建（懒初始化）
      * 用唯一索引 (tenant_id, warehouse_id, location_id, goods_id) 定位。
      */
@@ -373,6 +429,12 @@ public class InventoryService {
 
     /**
      * 库存分页查询（追加仓库/库位/商品名称）。租户隔离由拦截器自动完成。
+     *
+     * <h3>W4 性能修复：消除 N+1 查询</h3>
+     * 原实现在循环里对每条库存记录各查一次仓库、库位、商品 ——
+     * {@code 3 × pageSize + 1} 条 SQL（pageSize=20 时是 61 条）。
+     * 现在改为：先收集本页所有 ID，用 {@code selectBatchIds} 一次性批量取，
+     * 再在内存中组装 —— 固定为 <b>4 条 SQL</b>，与 pageSize 无关。
      */
     public PageResult<Map<String, Object>> page(Integer pageNum, Integer pageSize,
                                         Long warehouseId, Long goodsId, Integer lowStock) {
@@ -390,6 +452,14 @@ public class InventoryService {
         wrapper.orderByDesc(Inventory::getUpdateTime);
         IPage<Inventory> page = inventoryMapper.selectPage(new Page<>(pageNum, pageSize), wrapper);
 
+        // ---- 批量预取关联数据（4 条 SQL 取代 3N+1 条）----
+        Map<Long, Warehouse> warehouseMap = loadByIds(
+                warehouseMapper, page.getRecords().stream().map(Inventory::getWarehouseId));
+        Map<Long, Location> locationMap = loadByIds(
+                locationMapper, page.getRecords().stream().map(Inventory::getLocationId));
+        Map<Long, Goods> goodsMap = loadByIds(
+                goodsMapper, page.getRecords().stream().map(Inventory::getGoodsId));
+
         List<Map<String, Object>> vos = new ArrayList<>();
         for (Inventory inv : page.getRecords()) {
             Map<String, Object> vo = new HashMap<>();
@@ -401,9 +471,9 @@ public class InventoryService {
             vo.put("frozenQuantity", inv.getFrozenQuantity());
             vo.put("availableQuantity", inv.getQuantity() - inv.getFrozenQuantity());
 
-            Warehouse w = inv.getWarehouseId() != null ? warehouseMapper.selectById(inv.getWarehouseId()) : null;
-            Location l = inv.getLocationId() != null ? locationMapper.selectById(inv.getLocationId()) : null;
-            Goods g = inv.getGoodsId() != null ? goodsMapper.selectById(inv.getGoodsId()) : null;
+            Warehouse w = warehouseMap.get(inv.getWarehouseId());
+            Location l = locationMap.get(inv.getLocationId());
+            Goods g = goodsMap.get(inv.getGoodsId());
             vo.put("warehouseName", w != null ? w.getName() : null);
             vo.put("warehouseCode", w != null ? w.getWarehouseCode() : null);
             vo.put("locationCode", l != null ? l.getLocationCode() : null);
