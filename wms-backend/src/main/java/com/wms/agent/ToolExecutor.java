@@ -67,44 +67,80 @@ public class ToolExecutor {
     private final StatisticsService statisticsService;
     private final WmsOrderMapper wmsOrderMapper;
     private final ObjectMapper objectMapper;
+    /** W1：参数校验器（与发给模型的 schema 同源） */
+    private final ToolArgValidator argValidator;
+    /** W1：写操作二次确认闸门 */
+    private final PendingConfirmService pendingConfirmService;
+    /** W1：工具定义（判断读写属性） */
+    private final ToolRegistry toolRegistry;
+
+    /**
+     * 执行一个工具调用（带参数校验 + 写操作确认闸门）。
+     *
+     * <p><b>执行顺序（W1 引入）：</b>
+     * <ol>
+     *   <li><b>参数校验</b>：用工具的 JSON Schema 校验模型传来的参数。
+     *       不通过则**不执行**，把具体错误（如「quantity 必须 ≥ 1（当前 -5）」）返回给模型，
+     *       让它自行纠正后重试；</li>
+     *   <li><b>读写分流</b>：读工具直接执行；写工具**不落库**，
+     *       登记为待确认操作并返回预览 + 一次性令牌，等用户在界面确认；</li>
+     *   <li>读工具按既有逻辑执行。</li>
+     * </ol>
+     *
+     * @param toolName  工具名
+     * @param arguments 模型传来的参数 JSON 字符串
+     * @return 执行结果（JSON 字符串），供回喂给大模型
+     */
+    public String execute(String toolName, String arguments) {
+        return execute(toolName, arguments, null);
+    }
 
     /**
      * 执行一个工具调用。
      *
-     * @param toolName  工具名
-     * @param arguments 模型传来的参数 JSON 字符串，如 {"warehouseCode":"WH001","skuCode":"SKU001"}
-     * @return 执行结果（JSON 字符串），供回喂给大模型
+     * @param sessionId 会话 ID，写操作的待确认记录会带上它，便于前端关联
      */
-    public String execute(String toolName, String arguments) {
+    public String execute(String toolName, String arguments, String sessionId) {
         try {
             JsonNode args = objectMapper.readTree(arguments == null ? "{}" : arguments);
-            switch (toolName) {
-                case "query_inventory":
-                    return queryInventory(args);
-                case "query_goods":
-                    return queryGoods(args);
-                case "query_inventory_log":
-                    return queryInventoryLog(args);
-                case "query_stock_in":
-                    return queryStockIn(args);
-                case "query_stock_out":
-                    return queryStockOut(args);
-                case "create_stock_in":
-                    return createStockIn(args);
-                case "create_stock_out":
-                    return createStockOut(args);
-                case "get_low_stock_skus":
-                    return getLowStockSkus(args);
-                // ===== STEP-19 Agent 增强 =====
-                case "generate_bi_report":
-                    return generateBiReport(args);
-                case "forecast_sales":
-                    return forecastSales(args);
-                case "search_knowledge":
-                    return searchKnowledge(args);
-                default:
-                    return ok("未知工具: " + toolName);
+
+            // ---------- 第一步：参数校验（W1）----------
+            ToolDefinition def = toolRegistry.getDefinitions().get(toolName);
+            if (def != null) {
+                ToolArgValidator.Result vr = argValidator.validate(def, args);
+                if (!vr.valid()) {
+                    // 不执行，把错误回灌给模型纠正；标记 invalidArgs 便于调用方识别
+                    log.info("[agent] 工具 {} 参数非法，已拦截并回灌模型: {}", toolName, vr.message());
+                    Map<String, Object> payload = new LinkedHashMap<>();
+                    payload.put("invalidArgs", true);
+                    payload.put("toolName", toolName);
+                    payload.put("errors", vr.errors());
+                    payload.put("hint", "请修正上述参数后重新调用该工具，不要重复提交同样的参数");
+                    return ok(payload);
+                }
             }
+
+            // ---------- 第二步：写操作走确认闸门（W1）----------
+            if (def != null && def.isWriteOperation()) {
+                String preview = buildPreview(toolName, args);
+                PendingConfirmService.PendingAction pending = pendingConfirmService.register(
+                        sessionId == null ? "" : sessionId, toolName,
+                        objectMapper.writeValueAsString(args), preview);
+                log.info("[agent] 工具 {} 为写操作，已挂起等待用户确认 token={}", toolName, pending.getToken());
+
+                Map<String, Object> payload = new LinkedHashMap<>();
+                payload.put("pendingConfirm", true);
+                payload.put("confirmToken", pending.getToken());
+                payload.put("toolName", toolName);
+                payload.put("preview", preview);
+                payload.put("expiresInSeconds", 300);
+                payload.put("message", "该操作会修改库存数据，已生成待确认预览，需用户在界面上确认后才会执行。"
+                        + "请把操作预览转述给用户并请他确认，不要声称操作已完成。");
+                return ok(payload);
+            }
+
+            // ---------- 第三步：读工具直接执行 ----------
+            return dispatch(toolName, args);
         } catch (BizException e) {
             log.warn("工具 {} 执行业务失败: {}", toolName, e.getMessage());
             return ok("操作失败：" + e.getMessage());
@@ -112,6 +148,146 @@ public class ToolExecutor {
             log.error("工具 {} 执行异常", toolName, e);
             return ok("操作失败：系统繁忙，请稍后再试");
         }
+    }
+
+    /**
+     * 用户确认后真正执行写操作。
+     *
+     * <p>由 {@code /api/agent/confirm} 接口调用。令牌已在 {@link PendingConfirmService#consume}
+     * 中做一次性消费与归属校验，这里直接路由到写入逻辑。
+     *
+     * @param toolName  原工具名
+     * @param arguments 原参数 JSON（来自待确认记录，未被前端修改）
+     */
+    public String executeConfirmed(String toolName, String arguments) {
+        try {
+            JsonNode args = objectMapper.readTree(arguments == null ? "{}" : arguments);
+            String result = dispatch(toolName, args);
+            log.info("[agent-confirm] 写操作已确认执行 tool={}", toolName);
+            return result;
+        } catch (BizException e) {
+            log.warn("[agent-confirm] 确认执行失败 tool={}: {}", toolName, e.getMessage());
+            return ok("操作失败：" + e.getMessage());
+        } catch (Exception e) {
+            log.error("[agent-confirm] 确认执行异常 tool={}", toolName, e);
+            return ok("操作失败：系统繁忙，请稍后再试");
+        }
+    }
+
+    /** 工具路由（读写共用的分发逻辑） */
+    private String dispatch(String toolName, JsonNode args) {
+        switch (toolName) {
+            case "query_inventory":
+                return queryInventory(args);
+            case "query_goods":
+                return queryGoods(args);
+            case "query_inventory_log":
+                return queryInventoryLog(args);
+            case "query_stock_in":
+                return queryStockIn(args);
+            case "query_stock_out":
+                return queryStockOut(args);
+            case "create_stock_in":
+                return createStockIn(args);
+            case "create_stock_out":
+                return createStockOut(args);
+            case "get_low_stock_skus":
+                return getLowStockSkus(args);
+            // ===== STEP-19 Agent 增强 =====
+            case "generate_bi_report":
+                return generateBiReport(args);
+            case "forecast_sales":
+                return forecastSales(args);
+            case "search_knowledge":
+                return searchKnowledge(args);
+            default:
+                return ok("未知工具: " + toolName);
+        }
+    }
+
+    /**
+     * 生成给用户看的操作预览（W1）。
+     *
+     * <p>预览必须包含**对象 + 数量 + 仓库** —— 否则用户看着"确认"按钮也不知道自己确认了什么。
+     * 商品名尽量解析出来，SKU 编码对普通用户不友好。
+     */
+    private String buildPreview(String toolName, JsonNode args) {
+        Long tenantId = TenantContext.getRequiredTenantId();
+        String warehouseCode = text(args, "warehouseCode");
+        JsonNode itemsNode = args.path("items");
+
+        String actionText = switch (toolName) {
+            case "create_stock_in" -> "创建入库单";
+            case "create_stock_out" -> "创建出库单";
+            default -> "执行写操作";
+        };
+
+        StringBuilder sb = new StringBuilder();
+        sb.append("在仓库 ").append(warehouseCode == null ? "(未指定)" : warehouseCode)
+          .append(" ").append(actionText);
+
+        if ("create_stock_in".equals(toolName)) {
+            String source = text(args, "source");
+            sb.append("（来源：").append(sourceLabel(source)).append("）");
+        } else if ("create_stock_out".equals(toolName)) {
+            String type = text(args, "type");
+            sb.append("（类型：").append(typeLabel(type)).append("）");
+        }
+
+        if (itemsNode.isArray() && !itemsNode.isEmpty()) {
+            sb.append("，共 ").append(itemsNode.size()).append(" 项明细：");
+            int shown = 0;
+            for (JsonNode it : itemsNode) {
+                if (shown >= 10) {
+                    sb.append(" 等 ").append(itemsNode.size()).append(" 项");
+                    break;
+                }
+                String sku = text(it, "skuCode");
+                int qty = it.has("quantity") ? it.get("quantity").asInt() : 0;
+                String name = resolveGoodsName(tenantId, sku);
+                if (shown > 0) {
+                    sb.append("、");
+                }
+                sb.append(name == null ? sku : name);
+                if (sku != null && name != null) {
+                    sb.append("(").append(sku).append(")");
+                }
+                sb.append(" × ").append(qty);
+                shown++;
+            }
+        }
+        return sb.toString();
+    }
+
+    /** 按 SKU 解析商品名，用于预览可读性；查不到返回 null（预览退化为显示 SKU） */
+    private String resolveGoodsName(Long tenantId, String skuCode) {
+        if (skuCode == null) {
+            return null;
+        }
+        Goods g = goodsMapper.selectOne(new LambdaQueryWrapper<Goods>()
+                .eq(Goods::getTenantId, tenantId).eq(Goods::getSkuCode, skuCode));
+        return g == null ? null : g.getName();
+    }
+
+    private String sourceLabel(String source) {
+        if (source == null) return "采购入库";
+        return switch (source) {
+            case "PURCHASE" -> "采购入库";
+            case "RETURN" -> "退货入库";
+            case "TRANSFER" -> "调拨入库";
+            default -> source;
+        };
+    }
+
+    private String typeLabel(String type) {
+        if (type == null) return "销售出库";
+        return switch (type) {
+            case "SALES" -> "销售出库";
+            case "PICK" -> "拣货出库";
+            case "DAMAGE" -> "报损出库";
+            case "TRANSFER" -> "调拨出库";
+            default -> type;
+        };
     }
 
     // ==================== 工具实现 ====================

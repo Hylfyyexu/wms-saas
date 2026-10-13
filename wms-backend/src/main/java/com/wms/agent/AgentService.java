@@ -1,5 +1,7 @@
 package com.wms.agent;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.wms.common.BizException;
 import com.wms.config.AgentLlmProperties;
 import com.wms.dto.ChatRequest;
@@ -49,6 +51,11 @@ public class AgentService {
     private final ToolRegistry toolRegistry;
     private final AgentChatRecordMapper chatRecordMapper;
     private final AgentLlmProperties props;
+    /** W1：待确认写操作的一次性令牌存储 */
+    private final PendingConfirmService pendingConfirmService;
+    /** W2：token 用量统计与租户配额 */
+    private final AiUsageService aiUsageService;
+    private final ObjectMapper objectMapper;
 
     /**
      * 处理一次对话。
@@ -60,6 +67,9 @@ public class AgentService {
         // 1. 用户消息入 Redis 记忆
         chatMemory.append(req.getSessionId(), "user", req.getMessage());
 
+        // 1.5 W2：成本配额预检 —— 超额直接拒绝，不发起真实调用（不产生费用）
+        aiUsageService.checkQuota();
+
         // 2. 组装消息：system + 历史 + 当前
         List<Map<String, Object>> messages = new ArrayList<>();
         messages.add(systemPrompt(tenantId));
@@ -70,10 +80,28 @@ public class AgentService {
         boolean usedTools = false;
         String reply = "";
         List<Map<String, Object>> tools = toolRegistry.getToolSchemas();
+        // W1：收集本次对话产生的待确认写操作（取最早一个返回给前端）
+        ChatResponse.PendingConfirm pending = null;
+        // W2：本次对话累计 token，用于单次对话预算校验
+        int chatTokens = 0;
 
         int rounds = props.getMaxToolRounds() == null ? 5 : props.getMaxToolRounds();
         for (int i = 0; i < rounds; i++) {
-            DeepSeekClient.LlmResponse response = deepSeekClient.chat(messages, tools);
+            long callStart = System.currentTimeMillis();
+            DeepSeekClient.LlmResponse response;
+            try {
+                response = deepSeekClient.chat(messages, tools);
+            } catch (RuntimeException e) {
+                // W2：失败调用也记一笔（token 可能已产生，且失败率本身是要监控的指标）
+                aiUsageService.record("AGENT_CHAT", props.getPrimaryModel(), null,
+                        System.currentTimeMillis() - callStart, false, e.getMessage());
+                throw e;
+            }
+            // W2：记录本次调用用量（Redis 累计 + 明细落库 + 预警）
+            aiUsageService.record("AGENT_CHAT", props.getPrimaryModel(), response,
+                    System.currentTimeMillis() - callStart, true, null);
+            chatTokens += response.usageTotal();
+            aiUsageService.checkSingleChatBudget(chatTokens);
 
             // 情况A：模型直接回复文本（无工具调用）→ 结束
             if (response.getToolCalls() == null || response.getToolCalls().isEmpty()) {
@@ -90,7 +118,11 @@ public class AgentService {
             for (DeepSeekClient.ToolCall call : response.getToolCalls()) {
                 log.info("Agent 调用工具: {} 参数: {}", call.getName(), call.getArguments());
                 trace.append(call.getName()).append(" -> ");
-                String result = toolExecutor.execute(call.getName(), call.getArguments());
+                String result = toolExecutor.execute(call.getName(), call.getArguments(), req.getSessionId());
+                // 写操作被挂起时，从工具结果里取出令牌与预览
+                if (pending == null) {
+                    pending = extractPendingConfirm(result, call.getName());
+                }
                 messages.add(toolResultMessage(call.getId(), call.getName(), result));
             }
             // 下一轮继续调模型（模型看到工具结果后给最终回复或再调工具）
@@ -109,7 +141,58 @@ public class AgentService {
         saveRecord(tenantId, userId, req.getSessionId(), "assistant", reply);
 
         String traceStr = trace.length() > 0 ? trace.substring(0, trace.length() - 4) : "";
-        return new ChatResponse(reply, usedTools, traceStr);
+        return new ChatResponse(reply, usedTools, traceStr, pending);
+    }
+
+    /**
+     * 用户确认后执行被挂起的写操作（W1）。
+     *
+     * <p>流程：消费一次性令牌（原子 GETDEL，天然防重放）→ 取出模型原始参数 →
+     * 执行真实写入 → 把结果写回会话记忆，让后续对话知道这笔操作已完成。
+     *
+     * @param confirmToken 对话响应里返回的令牌
+     * @return 执行结果说明（中文），直接展示给用户
+     */
+    public String confirm(String confirmToken) {
+        PendingConfirmService.PendingAction action = pendingConfirmService.consume(confirmToken);
+        if (action == null) {
+            // 令牌不存在 / 已被使用 / 已过期 —— 三种情况用户看到的是同一句提示
+            throw new BizException("确认已失效（可能已执行过或超过 5 分钟），请重新发起该操作");
+        }
+
+        String result = toolExecutor.executeConfirmed(action.getToolName(), action.getArguments());
+
+        // 把"已确认执行"的结果写回会话记忆，保持上下文连贯
+        String sessionId = action.getSessionId();
+        if (sessionId != null && !sessionId.isBlank()) {
+            String summary = "（系统）用户已确认执行操作：" + action.getPreview() + "，执行结果：" + result;
+            chatMemory.append(sessionId, "assistant", summary);
+        }
+        log.info("[agent-confirm] 用户确认执行 tool={} token={}", action.getToolName(), confirmToken);
+        return result;
+    }
+
+    /** 从工具返回的 JSON 里提取待确认信息；不是待确认结果则返回 null */
+    private ChatResponse.PendingConfirm extractPendingConfirm(String toolResultJson, String toolName) {
+        try {
+            JsonNode root = objectMapper.readTree(toolResultJson == null ? "{}" : toolResultJson);
+            JsonNode data = root.path("data");
+            if (!data.path("pendingConfirm").asBoolean(false)) {
+                return null;
+            }
+            String token = data.path("confirmToken").asText(null);
+            if (token == null || token.isBlank()) {
+                return null;
+            }
+            return new ChatResponse.PendingConfirm(
+                    token,
+                    toolName,
+                    data.path("preview").asText(""),
+                    data.path("expiresInSeconds").asInt(300));
+        } catch (Exception e) {
+            log.warn("[agent] 解析待确认结果失败: {}", e.getMessage());
+            return null;
+        }
     }
 
     // ==================== 内部方法 ====================
@@ -154,6 +237,11 @@ public class AgentService {
                 3. 工具查不到数据时，如实告诉用户"未找到"，不要编造。
                 4. 一次对话可连续调用多个工具（如先查库存再建单），不要一次性跳过必要步骤。
                 5. 你只能操作当前租户的数据，不要提及或查询其他租户。
+                6. **写操作必须等用户确认**：create_stock_in / create_stock_out 调用后不会立即生效，
+                   系统会返回 pendingConfirm 与操作预览。你必须把预览如实转述给用户并请他确认，
+                   **绝对不要声称"已创建成功/已完成"**。用户确认后才由系统执行。
+                7. 参数被拒绝时（返回 invalidArgs），按 errors 里的说明修正参数后重试一次；
+                   不要用同样的错误参数反复调用。
                 """;
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("role", "system");
