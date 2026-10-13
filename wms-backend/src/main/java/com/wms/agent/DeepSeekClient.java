@@ -140,6 +140,16 @@ public class DeepSeekClient {
                 }
             }
             resp.setToolCalls(calls);
+
+            // W2：解析 token 用量。DeepSeek/OpenAI 兼容协议在响应里带 usage 字段：
+            //   {"usage":{"prompt_tokens":312,"completion_tokens":158,"total_tokens":470}}
+            // 这是成本治理的数据来源 —— 没有它就无法回答"这个租户这个月烧了多少钱"。
+            JsonNode usage = root.path("usage");
+            if (!usage.isMissingNode() && !usage.isNull()) {
+                resp.setPromptTokens(usage.path("prompt_tokens").asInt(0));
+                resp.setCompletionTokens(usage.path("completion_tokens").asInt(0));
+                resp.setTotalTokens(usage.path("total_tokens").asInt(0));
+            }
             return resp;
         }
         // 兜底：无 choices
@@ -175,6 +185,24 @@ public class DeepSeekClient {
     public static class LlmResponse {
         private String content;
         private List<ToolCall> toolCalls;
+
+        // ---------- W2：token 用量（来自响应 usage 字段）----------
+        /** 输入 token（system + 历史 + 当前消息 + 工具定义） */
+        private Integer promptTokens;
+        /** 输出 token（模型生成的回复/工具调用） */
+        private Integer completionTokens;
+        /** 合计 token */
+        private Integer totalTokens;
+
+        /** 合计用量；usage 缺失时返回 0（部分中转站不返回 usage） */
+        public int usageTotal() {
+            if (totalTokens != null && totalTokens > 0) {
+                return totalTokens;
+            }
+            int p = promptTokens == null ? 0 : promptTokens;
+            int c = completionTokens == null ? 0 : completionTokens;
+            return p + c;
+        }
     }
 
     /** 工具调用请求 */
