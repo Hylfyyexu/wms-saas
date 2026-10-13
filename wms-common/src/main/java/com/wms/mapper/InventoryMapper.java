@@ -45,6 +45,29 @@ public interface InventoryMapper extends BaseMapper<Inventory> {
     int deductStock(@Param("id") Long id, @Param("qty") int qty);
 
     /**
+     * 原子扣减 + 版本号条件（W3 方案 B：乐观锁，可区分失败原因）。
+     *
+     * <p>与 {@link #deductStock} 的唯一区别是多一个 {@code version = #{version}} 条件。
+     * 加上它之后，更新 0 行有<b>两种</b>含义，调用方可以再查一次库存把两者区分开：
+     * <ul>
+     *   <li><b>库存不足</b>：当前 quantity &lt; qty —— 业务上无法完成，需要补货；</li>
+     *   <li><b>并发冲突</b>：当前 quantity ≥ qty，但 version 已被其他事务改过 ——
+     *       业务上完全可完成，只需要重试。</li>
+     * </ul>
+     *
+     * <p><b>为什么默认仍用不带 version 的 {@link #deductStock}？</b><br>
+     * 不带 version 的版本没有"假失败"：只要库存够就一定扣成功，并发下吞吐更好。
+     * 代价是失败时无法区分原因。两者是<b>可诊断性 vs 吞吐/简单性</b>的取舍，
+     * 因此本项目默认走 {@code deductStock}，仅在需要精确错误提示时按需切换。
+     *
+     * @return 1=成功扣减；0=库存不足 或 版本冲突（调用方需二次查询区分）
+     */
+    @Update("UPDATE inventory SET quantity = quantity - #{qty}, version = version + 1 " +
+            "WHERE id = #{id} AND version = #{version} AND quantity >= #{qty}")
+    int deductStockWithVersion(@Param("id") Long id, @Param("version") int version,
+                               @Param("qty") int qty);
+
+    /**
      * 增加在库数量（入库/盘点盈）
      * 不需要 version 条件——增加永远不会超卖，只做行锁保护即可。
      *

@@ -167,14 +167,15 @@ public class StockOutService {
             throw new BizException(400, sb.toString());
         }
 
-        // 逐明细扣减（deduct 内部原子 UPDATE 兜底防超卖）
+        // 逐明细扣减：跨库位拆分（W3 修复）
+        // 原实现只从"第一个有库存的库位"扣，商品分散在多个库位时会假性失败
+        // （预检按仓库总量判断为足够，单库位却不够）。现按库位逐个扣满需求。
         for (StockOutItem item : items) {
             Goods goods = goodsMapper.selectById(item.getGoodsId());
             if (goods == null) {
                 throw new BizException(400, "商品不存在: " + item.getGoodsId());
             }
-            Long targetLocationId = resolveLocationWithStock(so.getWarehouseId(), item.getGoodsId());
-            inventoryService.deduct(so.getWarehouseId(), targetLocationId, item.getGoodsId(),
+            inventoryService.deductAcrossLocations(so.getWarehouseId(), item.getGoodsId(),
                     item.getQuantity(), so.getOutNo(), operatorId,
                     "出库单 " + so.getOutNo() + " 出库");
         }
@@ -248,8 +249,10 @@ public class StockOutService {
     }
 
     /**
-     * 找到该仓库下"该商品有可用库存"的第一个库位，作为出库扣减目标。
-     * 若该商品在该仓库完全无库存，抛异常（execute 前已预检，正常不会走到这里）。
+     * 找到该仓库下"该商品有可用库存"的第一个库位。
+     *
+     * <p>注意：出库扣减已改走 {@link InventoryService#deductAcrossLocations}（跨库位拆分），
+     * 本方法仅作为需要单库位定位时的辅助手段保留。
      */
     private Long resolveLocationWithStock(Long warehouseId, Long goodsId) {
         List<Inventory> list = inventoryMapper.selectList(new LambdaQueryWrapper<Inventory>()

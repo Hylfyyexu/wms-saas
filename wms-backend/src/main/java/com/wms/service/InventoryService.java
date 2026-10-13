@@ -102,6 +102,69 @@ public class InventoryService {
     }
 
     /**
+     * 扣减结果（W3 方案 B）：把「更新 0 行」的两种含义显式区分开。
+     */
+    public enum DeductOutcome {
+        /** 扣减成功 */
+        SUCCESS,
+        /** 库存确实不足（当前在库 &lt; 需求）—— 业务上无法完成，需要补货 */
+        INSUFFICIENT,
+        /** 并发冲突（在库仍够，只是版本被其他事务改过）—— 业务上可完成，重试即可 */
+        CONFLICT
+    }
+
+    /** 扣减结果 + 说明，供调用方组织精确的提示语 */
+    public record DeductResult(DeductOutcome outcome, int availableBefore, int availableNow) {
+        public boolean success() {
+            return outcome == DeductOutcome.SUCCESS;
+        }
+    }
+
+    /**
+     * 出库扣减（乐观锁版，W3 方案 B）—— 能区分「库存不足」与「并发冲突」。
+     *
+     * <h3>与 {@link #deduct} 的区别</h3>
+     * {@code deduct} 走不带 version 的条件更新：只要库存够就必定成功（无假失败），
+     * 但失败时只能笼统报「库存不足」。本方法额外带上 version 条件，失败后
+     * <b>回查一次当前库存</b>把两种失败原因区分开：
+     * <ul>
+     *   <li>回查显示在库仍 ≥ 需求 → 是<b>并发冲突</b>，提示用户「请重试」而不是误导他去补货；</li>
+     *   <li>回查显示在库 &lt; 需求 → 真的是<b>库存不足</b>，如实告知缺多少。</li>
+     * </ul>
+     *
+     * <p><b>代价</b>：并发下会有一部分请求拿到 0 行（版本已被别人改）而需要重试，
+     * 吞吐不如无条件版。所以本项目<b>默认仍用 {@code deduct}</b>，
+     * 本方法用于需要给用户精确错误提示的场景。
+     *
+     * @return 扣减结果；调用方据 {@link DeductOutcome} 组织提示语
+     */
+    @Transactional
+    public DeductResult deductWithVersion(Long warehouseId, Long locationId, Long goodsId, int qty,
+                                          String refNo, Long operatorId, String remark) {
+        if (qty <= 0) {
+            throw new BizException(400, "出库数量必须大于0");
+        }
+        Inventory inv = getOrCreate(warehouseId, locationId, goodsId);
+        int before = inv.getQuantity();
+
+        int row = inventoryMapper.deductStockWithVersion(inv.getId(), inv.getVersion(), qty);
+        if (row == 1) {
+            writeLog(inv, "OUT", -qty, before, refNo, operatorId, remark);
+            return new DeductResult(DeductOutcome.SUCCESS, before, before - qty);
+        }
+
+        // 更新 0 行：回查当前库存，区分「真的不足」与「版本冲突」
+        Inventory latest = inventoryMapper.selectById(inv.getId());
+        int now = latest == null ? 0 : latest.getQuantity();
+        if (now >= qty) {
+            log.info("[inventory] 扣减遇到并发冲突 goodsId={} 期望版本={} 当前在库={} 需求={}",
+                    goodsId, inv.getVersion(), now, qty);
+            return new DeductResult(DeductOutcome.CONFLICT, before, now);
+        }
+        return new DeductResult(DeductOutcome.INSUFFICIENT, before, now);
+    }
+
+    /**
      * 冻结：拣货占用（只改 frozen_quantity，D-001）
      * 校验"可用量 (quantity - frozen_quantity) >= qty"，防止超冻。
      */
@@ -166,6 +229,84 @@ public class InventoryService {
         }
         writeLog(inv, "ADJUST", diff, before, refNo, operatorId, remark);
         return targetQty;
+    }
+
+    // ==================== 跨库位扣减（W3 修复）====================
+
+    /** 跨库位扣减的记录：某库位实际扣了多少 */
+    public record LocationDeduction(Long locationId, int qty) {}
+
+    /**
+     * 跨库位扣减：把一笔出库需求拆分到该仓库下多个库位。
+     *
+     * <h3>要解决什么问题</h3>
+     * 原实现只挑「该仓库下该商品有库存的<b>第一个</b>库位」扣减。当商品分散在多个库位时
+     * （例如 A 库位 5 件、B 库位 5 件，总库存 10 件），出库 10 件会在单库位上失败 ——
+     * 而整单预检看到的是 <b>仓库级总可用量 10 件 ≥ 需求 10 件</b>，
+     * 于是出现「预检说够、扣减说不够」的自相矛盾，用户被告知"库存不足"却明明查得到 10 件。
+     *
+     * <p>本方法按库存量升序（先扣小库位，尽量不拆散大库位）逐个扣减，
+     * 直到满足需求或全部库位耗尽。任一行扣减失败（被并发抢走）则<b>抛异常回滚整单</b>，
+     * 保证"要么全出、要么全不出"。
+     *
+     * @param needed 需要的总数量
+     * @return 实际扣减明细（哪个库位扣了多少），用于流水与审计
+     */
+    @Transactional
+    public List<LocationDeduction> deductAcrossLocations(Long warehouseId, Long goodsId, int needed,
+                                                        String refNo, Long operatorId, String remark) {
+        if (needed <= 0) {
+            throw new BizException(400, "出库数量必须大于0");
+        }
+        // 定位所有有可用库存的库位；先扣小库位，避免把小库位永远剩着
+        List<Inventory> candidates = inventoryMapper.selectList(new LambdaQueryWrapper<Inventory>()
+                .eq(Inventory::getWarehouseId, warehouseId)
+                .eq(Inventory::getGoodsId, goodsId)
+                .orderByAsc(Inventory::getQuantity)
+                .orderByAsc(Inventory::getId));
+
+        int totalAvailable = candidates.stream()
+                .mapToInt(i -> i.getQuantity() - i.getFrozenQuantity())
+                .sum();
+        if (totalAvailable < needed) {
+            throw new BizException(400, "库存不足：需求 " + needed + "，仓库可用 " + totalAvailable);
+        }
+
+        List<LocationDeduction> deductions = new ArrayList<>();
+        int remaining = needed;
+        StringBuilder plan = new StringBuilder();
+
+        for (Inventory inv : candidates) {
+            if (remaining <= 0) {
+                break;
+            }
+            int avail = inv.getQuantity() - inv.getFrozenQuantity();
+            if (avail <= 0) {
+                continue;
+            }
+            int take = Math.min(avail, remaining);
+            int before = inv.getQuantity();
+            int row = inventoryMapper.deductStock(inv.getId(), take);
+            if (row != 1) {
+                // 条件更新失败 = 这一瞬间被其他事务抢走了，整单回滚（@Transactional）
+                throw new BizException(400, "库存不足或并发冲突，请刷新后重试");
+            }
+            writeLog(inv, "OUT", -take, before, refNo, operatorId,
+                    remark + "（库位 " + inv.getLocationId() + "）");
+            deductions.add(new LocationDeduction(inv.getLocationId(), take));
+            if (plan.length() > 0) {
+                plan.append(" + ");
+            }
+            plan.append("库位").append(inv.getLocationId()).append("×").append(take);
+            remaining -= take;
+        }
+
+        if (remaining > 0) {
+            // 理论上不可达（总量已校验），保留兜底防止逻辑改错后静默少扣
+            throw new BizException(400, "库存不足，仍有 " + remaining + " 件未满足");
+        }
+        log.info("[inventory] 跨库位扣减完成 goodsId={} 需求={} 拆分={}", goodsId, needed, plan);
+        return deductions;
     }
 
     // ==================== 内部方法 ====================
