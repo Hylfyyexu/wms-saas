@@ -117,7 +117,7 @@ wms:
 agent:
   llm:
     provider: openai-compatible
-    base-url: ${LLM_BASE_URL:}
+    base-url: ${LLM_BASE_URL:https://api.deepseek.com}
     api-key: ${AGENT_API_KEY:}
     primary-model: deepseek-v4-flash    # 日常任务，便宜（缓存命中 0.02元/百万tokens）
     fallback-model: deepseek-v3.2       # 复杂推理自动降级，保证效果
